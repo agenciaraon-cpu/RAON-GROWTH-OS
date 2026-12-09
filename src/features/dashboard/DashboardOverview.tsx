@@ -3,13 +3,14 @@ import {
   DollarSign, TrendingUp, ShoppingBag, CreditCard, 
   Package, Boxes, AlertCircle, ArrowRight, 
   Clock, Users, ShoppingCart, 
-  Sparkles, CheckCircle2, Store, Calendar, Cake, Gift, MessageSquare
+  Sparkles, CheckCircle2, Store, Calendar, Cake, Gift
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useRetailData } from '../../context/RetailDataContext';
 import { AppNavigationRoute } from '../../types';
 import { categorizeBirthdays, MONTH_NAMES_PT } from '../../lib/birthdays';
+import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 
 interface DashboardOverviewProps {
   onNavigate: (route: AppNavigationRoute) => void;
@@ -330,7 +331,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
                       }}
                       className="px-2 py-1 rounded-lg bg-[#25D366] hover:bg-[#1ebe5b] text-white text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
                     >
-                      <MessageSquare className="w-3 h-3" />
+                      <WhatsAppIcon className="w-3 h-3" />
                       <span>Parabéns</span>
                     </button>
                   </div>
@@ -653,47 +654,78 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           </div>
         </div>
 
-        {/* Últimas Atividades */}
+        {/* Últimas Atividades & Vendas */}
         <div className="p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#8065E9]" />
-              <span>Últimas Atividades Registradas</span>
+              <span>Últimas Atividades e Vendas</span>
             </h2>
             <span className="text-[10px] text-slate-400">
-              Trilha de Auditoria
+              {sales.length > 0 ? `${sales.length} venda(s) no PDV` : 'Trilha de Auditoria'}
             </span>
           </div>
 
           <div className="space-y-3">
-            {[
-              {
-                title: currentUser?.isPlatformAdmin ? 'Acesso de Administrador Realizado' : 'Acesso Realizado na Loja',
-                desc: `${currentUser?.fullName} autenticou-se com sucesso na loja ${currentTenant?.name}${currentMemberRole === 'client' ? ' (Cliente)' : ''}.`,
-                time: 'Há poucos instantes',
-                actor: currentUser?.fullName || 'Usuário',
-              },
-              {
-                title: 'Verificação de Políticas de RLS',
-                desc: 'Auditoria de isolamento multiempresa e verificação de papéis concluída.',
-                time: 'Hoje',
-                actor: 'RAON Security Engine',
-              },
-            ].map((act, idx) => (
-              <div key={idx} className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
-                    {act.title}
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                    {act.desc}
+            {sales.slice(0, 4).map(sale => {
+              const methodMap: Record<string, string> = {
+                dinheiro: 'Dinheiro',
+                pix: 'PIX',
+                cartao_credito: 'Cartão Crédito',
+                cartao_debito: 'Cartão Débito',
+                crediario: 'Crediário',
+              };
+              const timeStr = (() => {
+                try {
+                  return new Date(sale.createdAt).toLocaleString('pt-BR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                } catch {
+                  return 'Hoje';
+                }
+              })();
+
+              return (
+                <div
+                  key={sale.id}
+                  className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Venda {sale.code} • {sale.clientName || 'Cliente Avulso'}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono">
+                        R$ {sale.total.toFixed(2)}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate">
+                      {sale.items.map(i => `${i.quantity}x ${i.productName}`).join(', ')} • {methodMap[sale.paymentMethod] || sale.paymentMethod}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                    {timeStr}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-400 shrink-0 font-mono">
-                  {act.time}
+              );
+            })}
+
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                  {currentUser?.isPlatformAdmin ? 'Acesso de Administrador Realizado' : 'Acesso Realizado na Loja'}
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
+                  {currentUser?.fullName} autenticou-se com sucesso na loja {currentTenant?.name}{currentMemberRole === 'client' ? ' (Cliente)' : ''}.
                 </span>
               </div>
-            ))}
+              <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                Ativo
+              </span>
+            </div>
           </div>
         </div>
       </div>

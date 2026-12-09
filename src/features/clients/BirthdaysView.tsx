@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { 
-  Cake, Calendar, MessageSquare, Gift, Users, 
-  Sparkles, Search, Phone, ArrowRight, CheckCircle2
+  Cake, Calendar, Gift, Users, 
+  Sparkles, Search, Phone, ArrowRight
 } from 'lucide-react';
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { categorizeBirthdays, MONTH_NAMES_PT, BirthdayClientInfo } from '../../lib/birthdays';
+import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import { AppNavigationRoute } from '../../types';
 
 interface BirthdaysViewProps {
@@ -328,7 +329,7 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({ onNavigate }) => {
                 onClick={() => handleSendWhatsAppPromo(item)}
                 className="w-full py-2.5 px-4 rounded-xl bg-[#25D366] hover:bg-[#1ebe5b] text-white font-bold text-xs flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
               >
-                <MessageSquare className="w-4 h-4" />
+                <WhatsAppIcon className="w-4 h-4" />
                 <span>Enviar Promoção no WhatsApp</span>
               </button>
             </div>

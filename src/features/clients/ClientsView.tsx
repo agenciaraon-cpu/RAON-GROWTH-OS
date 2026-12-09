@@ -5,7 +5,6 @@ import {
   Edit,
   Trash2,
   Search,
-  MessageSquare,
   Receipt,
   X,
   AlertCircle,
@@ -27,6 +26,12 @@ import {
   matchesBirthDateQuery,
   analyzeClientBirthday,
 } from '../../lib/birthdays';
+import {
+  addDaysToYMD,
+  getClientWhatsAppUrl,
+  getPaymentDueStatus,
+} from '../../lib/whatsapp';
+import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import { compressImageFile, isValidImageFile } from '../../lib/imageUpload';
 import { ClientDashboardView } from './ClientDashboardView';
 
@@ -69,6 +74,7 @@ export const ClientsView: React.FC = () => {
   const [creditLimit, setCreditLimit] = useState('500.00');
   const [totalDebtInput, setTotalDebtInput] = useState('0.00');
   const [totalPaidInput, setTotalPaidInput] = useState('0.00');
+  const [paymentDueDate, setPaymentDueDate] = useState('');
   const [baixaNowInput, setBaixaNowInput] = useState('');
   const [baixaMethod, setBaixaMethod] = useState<PaymentMethod>('pix');
   const [baixaNote, setBaixaNote] = useState('');
@@ -88,6 +94,7 @@ export const ClientsView: React.FC = () => {
     setCreditLimit('500.00');
     setTotalDebtInput('0.00');
     setTotalPaidInput('0.00');
+    setPaymentDueDate('');
     setBaixaNowInput('');
     setBaixaMethod('pix');
     setBaixaNote('');
@@ -110,6 +117,7 @@ export const ClientsView: React.FC = () => {
     setCreditLimit(c.creditLimit.toString());
     setTotalDebtInput(fin.totalDebt.toFixed(2));
     setTotalPaidInput(fin.totalPaid.toFixed(2));
+    setPaymentDueDate(c.paymentDueDate || '');
     setBaixaNowInput('');
     setBaixaMethod('pix');
     setBaixaNote('');
@@ -195,6 +203,7 @@ export const ClientsView: React.FC = () => {
         totalDebt: parsedTotalDebt,
         totalPaid: nextTotalPaid,
         currentDebt: nextRemaining,
+        paymentDueDate: paymentDueDate || undefined,
         creditHistory: updatedHistory,
         notes: notes.trim() || undefined,
       });
@@ -234,6 +243,7 @@ export const ClientsView: React.FC = () => {
         totalDebt: parsedTotalDebt,
         totalPaid: nextTotalPaid,
         currentDebt: nextRemaining,
+        paymentDueDate: paymentDueDate || undefined,
         creditHistory: initialHistory,
         notes: notes.trim() || undefined,
       });
@@ -549,6 +559,47 @@ export const ClientsView: React.FC = () => {
               )}
             </div>
 
+            {/* Data de Vencimento para Pagamento */}
+            <div className="p-3 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Data de Vencimento para Pagamento</span>
+                </label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentDueDate(addDaysToYMD(15))}
+                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                  >
+                    +15 dias
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentDueDate(addDaysToYMD(30))}
+                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                  >
+                    +30 dias
+                  </button>
+                  {paymentDueDate && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentDueDate('')}
+                      className="px-2 py-0.5 rounded bg-red-500/10 text-[10px] font-bold text-red-500 cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={paymentDueDate}
+                onChange={e => setPaymentDueDate(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white outline-hidden focus:border-amber-500"
+              />
+            </div>
+
             {/* Dar Baixa Agora */}
             <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -775,7 +826,8 @@ export const ClientsView: React.FC = () => {
         {filteredClients.map(c => {
           const fin = getClientFinancials(c);
           const hasDebt = fin.remainingDebt > 0;
-          const cleanPhone = c.phone.replace(/\D/g, '');
+          const whatsappUrl = getClientWhatsAppUrl(c, currentTenant?.name || 'loja', fin);
+          const dueStatus = getPaymentDueStatus(c.paymentDueDate, fin.remainingDebt);
           const bday = analyzeClientBirthday(c);
           const initials = c.name
             .split(' ')
@@ -824,23 +876,38 @@ export const ClientsView: React.FC = () => {
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500 font-mono truncate">{c.phone}</p>
-                    {c.birthDate && (
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        Nasc: {formatBirthDateBR(c.birthDate)}
-                      </p>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                      {c.birthDate && (
+                        <p className="text-[10px] text-slate-400 font-mono">
+                          Nasc: {formatBirthDateBR(c.birthDate)}
+                        </p>
+                      )}
+                      {c.paymentDueDate && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            dueStatus.tone === 'overdue'
+                              ? 'bg-red-500/15 text-red-500'
+                              : dueStatus.tone === 'today'
+                              ? 'bg-amber-500/20 text-amber-500'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300'
+                          }`}
+                        >
+                          {dueStatus.label}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {cleanPhone && (
+                {whatsappUrl && (
                   <a
-                    href={`https://wa.me/55${cleanPhone}?text=Ol%C3%A1%20${encodeURIComponent(c.name)}%2C%20tudo%20bem%3F`}
+                    href={whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#17B897]/15 text-[#17B897] flex items-center justify-center shrink-0"
-                    title="WhatsApp"
+                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#25D366] hover:bg-[#1ebe5b] text-white flex items-center justify-center shrink-0 shadow-xs transition"
+                    title="Enviar resumo e vencimento no WhatsApp"
                   >
-                    <MessageSquare className="w-4 h-4" />
+                    <WhatsAppIcon className="w-4 h-4" />
                   </a>
                 )}
               </div>
@@ -958,7 +1025,8 @@ export const ClientsView: React.FC = () => {
               {filteredClients.map(c => {
                 const fin = getClientFinancials(c);
                 const hasDebt = fin.remainingDebt > 0;
-                const cleanPhone = c.phone.replace(/\D/g, '');
+                const whatsappUrl = getClientWhatsAppUrl(c, currentTenant?.name || 'loja', fin);
+                const dueStatus = getPaymentDueStatus(c.paymentDueDate, fin.remainingDebt);
                 const bday = analyzeClientBirthday(c);
                 const initials = c.name
                   .split(' ')
@@ -1027,15 +1095,15 @@ export const ClientsView: React.FC = () => {
                     <td className="py-3 px-4 font-mono">
                       <div className="flex items-center gap-2">
                         <span>{c.phone}</span>
-                        {cleanPhone && (
+                        {whatsappUrl && (
                           <a
-                            href={`https://wa.me/55${cleanPhone}?text=Ol%C3%A1%20${encodeURIComponent(c.name)}%2C%20tudo%20bem%3F`}
+                            href={whatsappUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="p-1 rounded bg-[#17B897]/15 text-[#17B897] hover:bg-[#17B897]/25"
-                            title="Conversar no WhatsApp"
+                            className="w-7 h-7 rounded-lg bg-[#25D366] hover:bg-[#1ebe5b] text-white flex items-center justify-center shrink-0 shadow-xs transition"
+                            title="Enviar resumo e vencimento no WhatsApp"
                           >
-                            <MessageSquare className="w-3 h-3" />
+                            <WhatsAppIcon className="w-3.5 h-3.5" />
                           </a>
                         )}
                       </div>
@@ -1099,6 +1167,19 @@ export const ClientsView: React.FC = () => {
                           </span>
                         )}
                       </div>
+                      {c.paymentDueDate && (
+                        <span
+                          className={`mt-1 inline-block font-sans text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            dueStatus.tone === 'overdue'
+                              ? 'bg-red-500/15 text-red-500'
+                              : dueStatus.tone === 'today'
+                              ? 'bg-amber-500/20 text-amber-500'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300'
+                          }`}
+                        >
+                          {dueStatus.label}
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3 px-4 text-right">

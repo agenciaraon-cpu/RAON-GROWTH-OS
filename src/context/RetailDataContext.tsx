@@ -46,7 +46,12 @@ interface RetailDataContextType {
     amount: number,
     options?: { description?: string; paymentMethod?: PaymentMethod }
   ) => Promise<void>;
-  addClientDebt: (clientId: string, amount: number, description?: string) => Promise<void>;
+  addClientDebt: (
+    clientId: string,
+    amount: number,
+    description?: string,
+    paymentDueDate?: string
+  ) => Promise<void>;
 
   // PDV / Sales Actions
   createSale: (data: {
@@ -55,6 +60,7 @@ interface RetailDataContextType {
     items: SaleItem[];
     discount: number;
     paymentMethod: PaymentMethod;
+    paymentDueDate?: string;
     amountPaid?: number;
   }) => Promise<{ success: boolean; sale?: Sale; error?: string }>;
 
@@ -178,6 +184,14 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
   const weekMD = formatMonthDay(plus2Days);
   const monthOtherDay = `${String(now.getMonth() + 1).padStart(2, '0')}-${now.getDate() >= 25 ? '05' : '28'}`;
 
+  const in5Days = new Date(now);
+  in5Days.setDate(now.getDate() + 5);
+  const in5DaysYMD = `${in5Days.getFullYear()}-${String(in5Days.getMonth() + 1).padStart(2, '0')}-${String(in5Days.getDate()).padStart(2, '0')}`;
+
+  const minus2Days = new Date(now);
+  minus2Days.setDate(now.getDate() - 2);
+  const minus2DaysYMD = `${minus2Days.getFullYear()}-${String(minus2Days.getMonth() + 1).padStart(2, '0')}-${String(minus2Days.getDate()).padStart(2, '0')}`;
+
   return [
     {
       id: `cli-${tenantId}-1`,
@@ -192,6 +206,7 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
       totalDebt: 320.0,
       totalPaid: 200.0,
       currentDebt: 120.0,
+      paymentDueDate: in5DaysYMD,
       creditHistory: [
         {
           id: `tx-${tenantId}-1b`,
@@ -258,6 +273,7 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
       totalDebt: 400.0,
       totalPaid: 160.0,
       currentDebt: 240.0,
+      paymentDueDate: minus2DaysYMD,
       creditHistory: [
         {
           id: `tx-${tenantId}-3b`,
@@ -531,7 +547,12 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     saveClients(updated);
   };
 
-  const addClientDebt = async (clientId: string, amount: number, description?: string) => {
+  const addClientDebt = async (
+    clientId: string,
+    amount: number,
+    description?: string,
+    paymentDueDate?: string
+  ) => {
     const validAmount = Number(amount);
     if (!validAmount || validAmount <= 0) return;
 
@@ -553,6 +574,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         totalDebt: newTotalDebt,
         totalPaid: fin.totalPaid,
         currentDebt: newRemainingDebt,
+        paymentDueDate: paymentDueDate !== undefined ? (paymentDueDate || undefined) : c.paymentDueDate,
         creditHistory: [newTx, ...(c.creditHistory || [])],
         updatedAt: new Date().toISOString(),
       };
@@ -567,6 +589,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     items: SaleItem[];
     discount: number;
     paymentMethod: PaymentMethod;
+    paymentDueDate?: string;
     amountPaid?: number;
   }): Promise<{ success: boolean; sale?: Sale; error?: string }> => {
     if (!data.items || data.items.length === 0) {
@@ -593,6 +616,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       discount: data.discount || 0,
       total,
       paymentMethod: data.paymentMethod,
+      paymentDueDate: data.paymentMethod === 'crediario' ? (data.paymentDueDate || undefined) : undefined,
       amountPaid: data.amountPaid,
       change,
       status: 'completed',
@@ -613,7 +637,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
     saveProducts(updatedProducts);
 
-    // 2. If crediario (a prazo), add to client totalDebt, currentDebt and history
+    // 2. If crediario (a prazo), add to client totalDebt, currentDebt, due date and history
     if (data.paymentMethod === 'crediario' && data.clientId) {
       const updatedClients = clients.map(client => {
         if (client.id === data.clientId) {
@@ -633,6 +657,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             totalDebt: newTotalDebt,
             totalPaid: fin.totalPaid,
             currentDebt: newRemaining,
+            paymentDueDate: data.paymentDueDate || client.paymentDueDate,
             creditHistory: [newTx, ...(client.creditHistory || [])],
             updatedAt: new Date().toISOString(),
           };

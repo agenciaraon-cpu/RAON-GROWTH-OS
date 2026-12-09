@@ -3,7 +3,7 @@ import {
   ShoppingCart, Search, Plus, Minus, 
   CreditCard, DollarSign, QrCode, CheckCircle2, 
   User, Receipt, ArrowRight, Printer, AlertCircle, X, 
-  UserPlus, Cake, Phone, Check
+  UserPlus, Cake, Phone, Check, UserCheck
 } from 'lucide-react';
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
@@ -27,10 +27,10 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('todos');
 
-  // Client search & selection (Obrigatório para finalizar venda)
+  // Client search & selection (Cliente Avulso OU Cliente Cadastrado)
   const [clientSearch, setClientSearch] = useState('');
-  const [isClientPickerOpen, setIsClientPickerOpen] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const [isAnonymousSale, setIsAnonymousSale] = useState<boolean>(false);
   const [cartError, setCartError] = useState<string | null>(null);
 
   // Quick client creation modal
@@ -45,6 +45,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [discount, setDiscount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('dinheiro');
+  const [crediarioDueDate, setCrediarioDueDate] = useState<string>('');
   const [amountPaid, setAmountPaid] = useState<string>('');
 
   // UI state
@@ -150,6 +151,30 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const total = Math.max(0, subtotal - discount);
   const selectedClient = clients.find(c => c.id === selectedClientId);
 
+  const handleSelectAnonymousClient = () => {
+    setSelectedClientId('');
+    setIsAnonymousSale(true);
+    setCrediarioDueDate('');
+    setCartError(null);
+    if (paymentMethod === 'crediario') {
+      setPaymentMethod('dinheiro');
+    }
+    if (cart.length > 0) {
+      setIsCheckoutModalOpen(true);
+    }
+  };
+
+  const handleSelectRegisteredClient = (clientId: string) => {
+    setSelectedClientId(clientId);
+    setIsAnonymousSale(false);
+    const chosen = clients.find(c => c.id === clientId);
+    setCrediarioDueDate(chosen?.paymentDueDate || '');
+    setCartError(null);
+    if (cart.length > 0) {
+      setIsCheckoutModalOpen(true);
+    }
+  };
+
   const handleOpenCheckout = () => {
     setCartError(null);
     setErrorMessage(null);
@@ -159,10 +184,13 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       return;
     }
 
-    if (!selectedClientId) {
-      setCartError('É obrigatório selecionar um cliente cadastrado para ir ao pagamento e finalizar a venda.');
-      setIsClientPickerOpen(true);
+    if (!isAnonymousSale && !selectedClientId) {
+      setCartError('Escolha um cliente cadastrado abaixo ou clique em "Cliente Avulso" para ir ao pagamento.');
       return;
+    }
+
+    if (isAnonymousSale && paymentMethod === 'crediario') {
+      setPaymentMethod('dinheiro');
     }
 
     setIsCheckoutModalOpen(true);
@@ -175,8 +203,13 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       return;
     }
 
-    if (!selectedClientId || !selectedClient) {
-      setErrorMessage('É obrigatório selecionar um cliente cadastrado para finalizar o pagamento.');
+    if (!isAnonymousSale && (!selectedClientId || !selectedClient)) {
+      setErrorMessage('Selecione um cliente cadastrado ou clique em "Cliente Avulso" para finalizar o pagamento.');
+      return;
+    }
+
+    if (isAnonymousSale && paymentMethod === 'crediario') {
+      setErrorMessage('Crediário / Fiado está disponível apenas para cliente cadastrado.');
       return;
     }
 
@@ -184,11 +217,12 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
     const paidNum = amountPaid ? parseFloat(amountPaid) : undefined;
 
     const res = await createSale({
-      clientId: selectedClient.id,
-      clientName: selectedClient.name,
+      clientId: isAnonymousSale ? undefined : selectedClient?.id,
+      clientName: isAnonymousSale ? 'Cliente Avulso' : selectedClient?.name || 'Cliente Avulso',
       items: cart,
       discount,
       paymentMethod,
+      paymentDueDate: paymentMethod === 'crediario' ? (crediarioDueDate || undefined) : undefined,
       amountPaid: paidNum,
     });
     setIsSubmitting(false);
@@ -198,6 +232,8 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       setIsCheckoutModalOpen(false);
       clearCart();
       setSelectedClientId('');
+      setIsAnonymousSale(false);
+      setCrediarioDueDate('');
       setClientSearch('');
     } else {
       setErrorMessage(res.error || 'Erro ao processar venda.');
@@ -222,8 +258,8 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
     });
 
     setSelectedClientId(created.id);
+    setIsAnonymousSale(false);
     setClientSearch('');
-    setIsClientPickerOpen(false);
     setIsQuickClientModalOpen(false);
     setNewClientName('');
     setNewClientPhone('');
@@ -231,6 +267,9 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
     setNewClientBirthDate('');
     setCartError(null);
     setErrorMessage(null);
+    if (cart.length > 0) {
+      setIsCheckoutModalOpen(true);
+    }
   };
 
   return (
@@ -250,7 +289,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             Frente de Caixa / PDV Varejou
           </h1>
           <p className="text-xs text-slate-400">
-            Realize vendas rápidas, selecione o cliente cadastrado, baixe o estoque automaticamente e emita comprovantes.
+            Realize vendas rápidas para cliente cadastrado ou Cliente Avulso, com baixa automática no estoque e painéis.
           </p>
         </div>
 
@@ -403,15 +442,12 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             )}
           </div>
 
-          {/* Mandatory Client Search & Selection */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+          {/* Client Selection: Cliente Avulso OR Full List of Registered Clients */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-app-primary" />
-                <span>Cliente Cadastrado *</span>
-                <span className="text-[9px] font-semibold text-amber-500 uppercase bg-amber-500/10 px-1.5 py-0.5 rounded">
-                  Obrigatório
-                </span>
+                <span>Cliente da Venda</span>
               </label>
 
               <button
@@ -424,7 +460,28 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
               </button>
             </div>
 
-            {selectedClient ? (
+            {isAnonymousSale ? (
+              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                      Cliente Avulso
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Venda avulsa sem cadastro obrigatório
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAnonymousSale(false)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:border-app-primary shrink-0 cursor-pointer"
+                >
+                  Trocar
+                </button>
+              </div>
+            ) : selectedClient ? (
               <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -445,10 +502,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedClientId('');
-                    setIsClientPickerOpen(true);
-                  }}
+                  onClick={() => setSelectedClientId('')}
                   className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:border-app-primary shrink-0 cursor-pointer"
                 >
                   Trocar
@@ -456,27 +510,52 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
               </div>
             ) : (
               <div className="space-y-2">
+                {/* 1-Click Cliente Avulso Option */}
+                <button
+                  type="button"
+                  onClick={handleSelectAnonymousClient}
+                  className="w-full p-2.5 rounded-2xl bg-indigo-500/10 hover:bg-indigo-500/15 border border-indigo-500/30 text-left flex items-center justify-between gap-2 transition cursor-pointer group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-500 text-white flex items-center justify-center shrink-0">
+                      <UserCheck className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 block">
+                        Cliente Avulso
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                        Clique para vender sem cadastro obrigatório
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-indigo-500 shrink-0 group-hover:translate-x-0.5 transition" />
+                </button>
+
+                {/* Registered Clients Search + Full Always-Visible List */}
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                   <input
                     type="text"
                     value={clientSearch}
-                    onFocus={() => setIsClientPickerOpen(true)}
-                    onChange={e => {
-                      setClientSearch(e.target.value);
-                      setIsClientPickerOpen(true);
-                    }}
-                    placeholder="Buscar por nome, aniversário (DD/MM) ou celular..."
+                    onChange={e => setClientSearch(e.target.value)}
+                    placeholder="Filtrar cliente por nome, aniversário ou celular..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-hidden focus:border-app-primary"
                   />
                 </div>
 
-                {(isClientPickerOpen || clientSearch.trim().length > 0) && (
-                  <div className="max-h-44 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080B14] divide-y divide-slate-100 dark:divide-slate-800/80">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080B14] overflow-hidden">
+                  <div className="px-3 py-1.5 bg-slate-100/80 dark:bg-slate-900/80 border-b border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    <span>Clientes Cadastrados ({filteredClients.length})</span>
+                    <span>Clique para selecionar</span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
                     {filteredClients.length === 0 ? (
                       <div className="p-3 text-center space-y-2">
                         <p className="text-[11px] text-slate-500">
-                          Nenhum cliente encontrado para "{clientSearch}".
+                          {clientSearch.trim()
+                            ? `Nenhum cliente encontrado para "${clientSearch}".`
+                            : 'Nenhum cliente cadastrado ainda nesta loja.'}
                         </p>
                         <button
                           type="button"
@@ -495,20 +574,20 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                         <button
                           key={c.id}
                           type="button"
-                          onClick={() => {
-                            setSelectedClientId(c.id);
-                            setIsClientPickerOpen(false);
-                            setCartError(null);
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-app-light/50 dark:hover:bg-slate-800/80 transition flex items-center justify-between gap-2 cursor-pointer"
+                          onClick={() => handleSelectRegisteredClient(c.id)}
+                          className="w-full px-3 py-2.5 text-left hover:bg-app-light/50 dark:hover:bg-slate-800/80 transition flex items-center justify-between gap-2 cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            {c.photoUrl && (
+                            {c.photoUrl ? (
                               <img
                                 src={c.photoUrl}
                                 alt={c.name}
                                 className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                               />
+                            ) : (
+                              <div className="w-8 h-8 rounded-lg bg-app-light text-app-primary font-bold text-xs flex items-center justify-center shrink-0">
+                                {c.name.slice(0, 2).toUpperCase()}
+                              </div>
                             )}
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -524,16 +603,19 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                               </p>
                             </div>
                           </div>
-                          {c.currentDebt > 0 && (
-                            <span className="text-[9px] font-mono font-bold text-amber-500 shrink-0">
-                              Déb: R$ {c.currentDebt.toFixed(0)}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {c.currentDebt > 0 && (
+                              <span className="text-[9px] font-mono font-bold text-amber-500">
+                                Déb: R$ {c.currentDebt.toFixed(0)}
+                              </span>
+                            )}
+                            <ArrowRight className="w-3.5 h-3.5 text-app-primary" />
+                          </div>
                         </button>
                       ))
                     )}
                   </div>
-                )}
+                </div>
               </div>
             )}
           </div>
@@ -676,23 +758,30 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
               <div className="min-w-0">
                 <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                  Cliente Selecionado
+                  Cliente da Venda
                 </span>
                 <strong className="text-slate-900 dark:text-white truncate block">
-                  {selectedClient?.name || 'Nenhum cliente selecionado'}
+                  {isAnonymousSale ? 'Cliente Avulso (Sem Cadastro)' : selectedClient?.name || 'Nenhum cliente selecionado'}
                 </strong>
-                {selectedClient && (
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    {selectedClient.phone}
-                    {selectedClient.birthDate ? ` • Nasc: ${formatBirthDateBR(selectedClient.birthDate)}` : ''}
+                {isAnonymousSale ? (
+                  <span className="text-[10px] text-indigo-500 font-semibold">
+                    Venda anônima • Entra direto no dashboard da loja
                   </span>
+                ) : (
+                  selectedClient && (
+                    <span className="text-[10px] text-slate-500 font-mono">
+                      {selectedClient.phone}
+                      {selectedClient.birthDate ? ` • Nasc: ${formatBirthDateBR(selectedClient.birthDate)}` : ''}
+                    </span>
+                  )
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => {
                   setIsCheckoutModalOpen(false);
-                  setIsClientPickerOpen(true);
+                  setSelectedClientId('');
+                  setIsAnonymousSale(false);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-app-primary shrink-0 cursor-pointer"
               >
@@ -716,19 +805,30 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 ].map(opt => {
                   const Icon = opt.icon;
                   const isSelected = paymentMethod === opt.id;
+                  const isDisabledForAnonymous = isAnonymousSale && opt.id === 'crediario';
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setPaymentMethod(opt.id as PaymentMethod)}
-                      className={`p-3 rounded-xl border font-bold flex items-center gap-2 transition cursor-pointer ${
-                        isSelected
-                          ? 'bg-app-primary text-white border-app-primary shadow-xs'
-                          : 'bg-slate-50 dark:bg-[#080B14] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      disabled={isDisabledForAnonymous}
+                      onClick={() => !isDisabledForAnonymous && setPaymentMethod(opt.id as PaymentMethod)}
+                      title={
+                        isDisabledForAnonymous
+                          ? 'Crediário / Fiado exige selecionar um cliente cadastrado'
+                          : undefined
+                      }
+                      className={`p-3 rounded-xl border font-bold flex items-center gap-2 transition ${
+                        isDisabledForAnonymous
+                          ? 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 opacity-50 cursor-not-allowed'
+                          : isSelected
+                          ? 'bg-app-primary text-white border-app-primary shadow-xs cursor-pointer'
+                          : 'bg-slate-50 dark:bg-[#080B14] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 cursor-pointer'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{opt.label}</span>
+                      <span className="truncate">
+                        {isDisabledForAnonymous ? 'Crediário (Só Cadastro)' : opt.label}
+                      </span>
                     </button>
                   );
                 })}
@@ -761,12 +861,25 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             )}
 
             {/* If Crediario */}
-            {paymentMethod === 'crediario' && (
-              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs space-y-1">
-                <p className="font-bold">Venda a Prazo no Crediário da Loja:</p>
-                <p>
-                  O valor de <strong>R$ {total.toFixed(2)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient?.name}</strong>.
-                </p>
+            {paymentMethod === 'crediario' && selectedClient && (
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs space-y-2.5">
+                <div>
+                  <p className="font-bold">Venda a Prazo no Crediário da Loja:</p>
+                  <p>
+                    O valor de <strong>R$ {total.toFixed(2)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient.name}</strong> e ao painel individual dele.
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-800 dark:text-amber-200 mb-1">
+                    Data de Vencimento para Pagamento (enviada no resumo do WhatsApp):
+                  </label>
+                  <input
+                    type="date"
+                    value={crediarioDueDate}
+                    onChange={e => setCrediarioDueDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-amber-500/40 text-xs font-mono font-bold text-slate-900 dark:text-white outline-hidden"
+                  />
+                </div>
               </div>
             )}
 
@@ -782,7 +895,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
 
               <button
                 type="button"
-                disabled={isSubmitting || !selectedClientId}
+                disabled={isSubmitting || (!isAnonymousSale && !selectedClientId)}
                 onClick={handleFinishSale}
                 className="px-6 py-3 rounded-2xl bg-app-gradient hover:opacity-95 text-white font-extrabold text-xs transition shadow-lg shadow-app-glow flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >

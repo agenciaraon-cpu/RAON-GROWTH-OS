@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Calendar,
   Camera,
   CheckCircle2,
   CreditCard,
@@ -10,7 +11,6 @@ import {
   Link2,
   Mail,
   MapPin,
-  MessageSquare,
   Phone,
   PlusCircle,
   Receipt,
@@ -25,6 +25,12 @@ import { Client, PaymentMethod } from '../../types';
 import { getClientFinancials, useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { analyzeClientBirthday, formatBirthDateBR } from '../../lib/birthdays';
+import {
+  addDaysToYMD,
+  getClientWhatsAppUrl,
+  getPaymentDueStatus,
+} from '../../lib/whatsapp';
+import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import { compressImageFile, isValidImageFile } from '../../lib/imageUpload';
 
 interface ClientDashboardViewProps {
@@ -69,22 +75,35 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
   // Lançar Novo Débito state
   const [newDebtAmount, setNewDebtAmount] = useState('');
   const [newDebtNote, setNewDebtNote] = useState('');
+  const [newDebtDueDate, setNewDebtDueDate] = useState(client.paymentDueDate || '');
   const [debtFeedback, setDebtFeedback] = useState<string | null>(null);
   const [debtError, setDebtError] = useState<string | null>(null);
 
   // History tabs & delete confirm
-  const [historyTab, setHistoryTab] = useState<'extrato' | 'vendas'>('extrato');
+  const [historyTab, setHistoryTab] = useState<'extrato' | 'vendas'>(() => {
+    const hasSales = sales.some(s => s.clientId === client.id);
+    const hasCredit =
+      (client.creditHistory && client.creditHistory.length > 0) ||
+      (client.totalDebt ?? client.currentDebt ?? 0) > 0;
+    return hasSales && !hasCredit ? 'vendas' : 'extrato';
+  });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const fin = getClientFinancials(client);
   const bday = analyzeClientBirthday(client);
-  const clientSales = sales.filter(s => s.clientId === client.id);
+  const dueStatus = getPaymentDueStatus(client.paymentDueDate, fin.remainingDebt);
+  const clientSales = sales
+    .filter(s => s.clientId === client.id)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const totalPdvSpent = clientSales
+    .filter(s => s.status === 'completed')
+    .reduce((acc, s) => acc + s.total, 0);
   const history = [...(client.creditHistory || [])].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 
   const availableLimit = Math.max(0, client.creditLimit - fin.remainingDebt);
-  const cleanPhone = client.phone.replace(/\D/g, '');
+  const whatsappUrl = getClientWhatsAppUrl(client, currentTenant?.name || 'loja', fin);
   const initials = client.name
     .split(' ')
     .filter(Boolean)
@@ -172,13 +191,21 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
     await addClientDebt(
       client.id,
       amount,
-      newDebtNote.trim() || 'Novo lançamento de débito no crediário'
+      newDebtNote.trim() || 'Novo lançamento de débito no crediário',
+      newDebtDueDate || undefined
     );
 
     setNewDebtAmount('');
     setNewDebtNote('');
     setDebtFeedback(`Débito de R$ ${amount.toFixed(2)} adicionado ao saldo do cliente.`);
     setTimeout(() => setDebtFeedback(null), 5000);
+  };
+
+  const handleUpdateDueDate = async (nextDueDate: string) => {
+    await updateClient(client.id, {
+      paymentDueDate: nextDueDate || undefined,
+    });
+    setNewDebtDueDate(nextDueDate);
   };
 
   const handleDeleteClient = async () => {
@@ -200,11 +227,6 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
     }
   };
 
-  const whatsappMessage =
-    fin.remainingDebt > 0
-      ? `Olá ${client.name.split(' ')[0]}! Aqui é da ${currentTenant?.name || 'loja'}. Passando para informar o resumo do seu crediário: Total R$ ${fin.totalDebt.toFixed(2)}, Já pago R$ ${fin.totalPaid.toFixed(2)}, Restante em aberto R$ ${fin.remainingDebt.toFixed(2)}. Qualquer dúvida estamos à disposição!`
-      : `Olá ${client.name.split(' ')[0]}! Tudo bem? Aqui é da ${currentTenant?.name || 'loja'}.`;
-
   return (
     <div className="space-y-6 animate-in fade-in">
       {/* Top Action Bar */}
@@ -219,14 +241,14 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {cleanPhone && (
+          {whatsappUrl && (
             <a
-              href={`https://wa.me/55${cleanPhone}?text=${encodeURIComponent(whatsappMessage)}`}
+              href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5b] text-white text-xs font-bold transition shadow-xs"
             >
-              <MessageSquare className="w-4 h-4" />
+              <WhatsAppIcon className="w-4 h-4" />
               <span>{fin.remainingDebt > 0 ? 'Enviar Resumo no WhatsApp' : 'WhatsApp'}</span>
             </a>
           )}
@@ -392,6 +414,20 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                     : 'Aniversariante do mês'}
                 </span>
               )}
+
+              {client.paymentDueDate && (
+                <span
+                  className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold inline-flex items-center gap-1 ${
+                    dueStatus.tone === 'overdue'
+                      ? 'bg-red-500/20 border-red-400/30 text-red-200'
+                      : dueStatus.tone === 'today'
+                      ? 'bg-amber-500/25 border-amber-400/40 text-amber-200'
+                      : 'bg-white/10 border-white/20 text-slate-200'
+                  }`}
+                >
+                  <Calendar className="w-3 h-3" /> {dueStatus.label}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -442,52 +478,52 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* 3 Big Financial KPI Cards: Total Devido | Já Pagou | Restante */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+      {/* 4 Financial KPI Cards: Total Devido | Já Pagou | Restante | Total no PDV */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="p-4 sm:p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Quanto Deve no Total
             </span>
-            <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
               <Receipt className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-3xl font-black font-mono text-slate-900 dark:text-white mt-2">
+          <div className="text-xl sm:text-3xl font-black font-mono text-slate-900 dark:text-white mt-2">
             R$ {fin.totalDebt.toFixed(2)}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Soma total de débitos e compras no crediário
+          <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
+            Débitos e compras no crediário
           </p>
         </div>
 
-        <div className="p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-emerald-500/30 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+        <div className="p-4 sm:p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-emerald-500/30 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
               Quanto Já Pagou (Baixas)
             </span>
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-3xl font-black font-mono text-emerald-600 dark:text-emerald-400 mt-2">
+          <div className="text-xl sm:text-3xl font-black font-mono text-emerald-600 dark:text-emerald-400 mt-2">
             R$ {fin.totalPaid.toFixed(2)}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Total acumulado de entradas e baixas confirmadas
+          <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
+            Total acumulado de baixas confirmadas
           </p>
         </div>
 
         <div
-          className={`p-6 rounded-3xl bg-white dark:bg-[#0E172E] border shadow-xs ${
+          className={`p-4 sm:p-6 rounded-3xl bg-white dark:bg-[#0E172E] border shadow-xs ${
             fin.remainingDebt > 0
               ? 'border-amber-500/40'
               : 'border-emerald-500/30'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span
-              className={`text-[11px] font-bold uppercase tracking-wider ${
+              className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-wider ${
                 fin.remainingDebt > 0
                   ? 'text-amber-600 dark:text-amber-400'
                   : 'text-emerald-600 dark:text-emerald-400'
@@ -496,7 +532,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
               Quanto Restou a Pagar
             </span>
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 fin.remainingDebt > 0
                   ? 'bg-amber-500/15 text-amber-500'
                   : 'bg-emerald-500/15 text-emerald-500'
@@ -506,7 +542,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
             </div>
           </div>
           <div
-            className={`text-3xl font-black font-mono mt-2 ${
+            className={`text-xl sm:text-3xl font-black font-mono mt-2 ${
               fin.remainingDebt > 0
                 ? 'text-amber-500'
                 : 'text-emerald-600 dark:text-emerald-400'
@@ -514,29 +550,94 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
           >
             R$ {fin.remainingDebt.toFixed(2)}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
+          <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
             {fin.remainingDebt > 0
               ? 'Saldo devedor atualizado automaticamente'
               : 'Nenhum valor pendente no momento'}
           </p>
         </div>
+
+        <div className="p-4 sm:p-6 rounded-3xl bg-white dark:bg-[#0E172E] border border-app-primary/30 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-app-primary">
+              Compras no PDV
+            </span>
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-app-light text-app-primary flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl sm:text-3xl font-black font-mono text-slate-900 dark:text-white mt-2">
+            R$ {totalPdvSpent.toFixed(2)}
+          </div>
+          <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
+            {clientSales.length} {clientSales.length === 1 ? 'compra realizada' : 'compras realizadas'} na loja
+          </p>
+        </div>
       </div>
 
-      {/* Payment Progress Bar */}
-      <div className="p-5 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-bold text-slate-700 dark:text-slate-200">
-            Progresso de Quitação do Cliente
-          </span>
-          <span className="font-mono font-extrabold text-app-primary">
-            {fin.paidPercent}% pago (R$ {fin.totalPaid.toFixed(2)} de R$ {fin.totalDebt.toFixed(2)})
-          </span>
+      {/* Payment Progress Bar + Inline Data de Vencimento */}
+      <div className="p-5 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-slate-700 dark:text-slate-200">
+              Progresso de Quitação do Cliente
+            </span>
+            <span className="font-mono font-extrabold text-app-primary">
+              {fin.paidPercent}% pago (R$ {fin.totalPaid.toFixed(2)} de R$ {fin.totalDebt.toFixed(2)})
+            </span>
+          </div>
+          <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-linear-to-r from-emerald-500 to-[#17B897] transition-all duration-500"
+              style={{ width: `${fin.paidPercent}%` }}
+            />
+          </div>
         </div>
-        <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-          <div
-            className="h-full rounded-full bg-linear-to-r from-emerald-500 to-[#17B897] transition-all duration-500"
-            style={{ width: `${fin.paidPercent}%` }}
-          />
+
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-amber-500 shrink-0" />
+            <div>
+              <span className="font-bold text-slate-700 dark:text-slate-200 block">
+                Data de Vencimento do Pagamento
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Enviada automaticamente junto com o resumo no WhatsApp
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={client.paymentDueDate || ''}
+              onChange={e => handleUpdateDueDate(e.target.value)}
+              className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white outline-hidden focus:border-amber-500"
+            />
+            <button
+              type="button"
+              onClick={() => handleUpdateDueDate(addDaysToYMD(15))}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+            >
+              +15d
+            </button>
+            <button
+              type="button"
+              onClick={() => handleUpdateDueDate(addDaysToYMD(30))}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+            >
+              +30d
+            </button>
+            {client.paymentDueDate && (
+              <button
+                type="button"
+                onClick={() => handleUpdateDueDate('')}
+                className="px-2.5 py-1.5 rounded-xl bg-red-500/10 text-[11px] font-bold text-red-500 cursor-pointer"
+              >
+                Limpar
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -731,6 +832,18 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                 value={newDebtNote}
                 onChange={e => setNewDebtNote(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Data de Vencimento para Pagamento (opcional)
+              </label>
+              <input
+                type="date"
+                value={newDebtDueDate}
+                onChange={e => setNewDebtDueDate(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white outline-hidden focus:border-amber-500"
               />
             </div>
 

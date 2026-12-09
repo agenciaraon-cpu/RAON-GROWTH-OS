@@ -227,6 +227,7 @@ export interface Client {
   totalDebt?: number; // Total acumulado devido pelo cliente
   totalPaid?: number; // Total já pago / baixado
   currentDebt: number; // Saldo restante a pagar
+  paymentDueDate?: string; // YYYY-MM-DD (Data de vencimento do pagamento)
   creditHistory?: ClientCreditTransaction[];
   notes?: string;
   createdAt: string;
@@ -258,6 +259,7 @@ export interface Sale {
   discount: number;
   total: number;
   paymentMethod: PaymentMethod;
+  paymentDueDate?: string; // YYYY-MM-DD (para vendas no crediário)
   amountPaid?: number;
   change?: number;
   status: 'completed' | 'canceled';
