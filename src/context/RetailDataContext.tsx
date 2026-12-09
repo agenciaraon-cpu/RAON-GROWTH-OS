@@ -1,6 +1,29 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Product, Client, Sale, SaleItem, PaymentMethod } from '../types';
+import { Product, Client, ClientCreditTransaction, Sale, SaleItem, PaymentMethod } from '../types';
 import { useAuth } from './AuthContext';
+
+export function getClientFinancials(client: Client) {
+  const totalPaid = Math.max(0, Number(client.totalPaid ?? 0) || 0);
+  const currentDebt = Math.max(0, Number(client.currentDebt ?? 0) || 0);
+  const totalDebt =
+    client.totalDebt !== undefined
+      ? Math.max(0, Number(client.totalDebt) || 0)
+      : currentDebt + totalPaid;
+  const remainingDebt = currentDebt;
+  const paidPercent =
+    totalDebt > 0
+      ? Math.min(100, Math.round((totalPaid / totalDebt) * 100))
+      : remainingDebt === 0 && totalPaid > 0
+      ? 100
+      : 0;
+
+  return {
+    totalDebt,
+    totalPaid,
+    remainingDebt,
+    paidPercent,
+  };
+}
 
 interface RetailDataContextType {
   products: Product[];
@@ -18,7 +41,12 @@ interface RetailDataContextType {
   addClient: (data: Omit<Client, 'id' | 'tenantId' | 'createdAt'>) => Promise<Client>;
   updateClient: (id: string, updates: Partial<Client>) => Promise<void>;
   deleteClient: (id: string) => Promise<void>;
-  recordClientPayment: (clientId: string, amount: number) => Promise<void>;
+  recordClientPayment: (
+    clientId: string,
+    amount: number,
+    options?: { description?: string; paymentMethod?: PaymentMethod }
+  ) => Promise<void>;
+  addClientDebt: (clientId: string, amount: number, description?: string) => Promise<void>;
 
   // PDV / Sales Actions
   createSale: (data: {
@@ -161,7 +189,26 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
       birthDate: `1994-${todayMD}`,
       address: 'Rua das Flores, 142 - Pituba',
       creditLimit: 600.0,
+      totalDebt: 320.0,
+      totalPaid: 200.0,
       currentDebt: 120.0,
+      creditHistory: [
+        {
+          id: `tx-${tenantId}-1b`,
+          type: 'payment',
+          amount: 200.0,
+          description: 'Entrada / Pagamento parcial (PIX)',
+          paymentMethod: 'pix',
+          createdAt: new Date(now.getTime() - 2 * 86400000).toISOString(),
+        },
+        {
+          id: `tx-${tenantId}-1a`,
+          type: 'charge',
+          amount: 320.0,
+          description: 'Compra no Crediário - Vestuário',
+          createdAt: new Date(now.getTime() - 5 * 86400000).toISOString(),
+        },
+      ],
       notes: 'Cliente vip de moda feminina, compra no crediário',
       createdAt: new Date().toISOString(),
     },
@@ -175,7 +222,26 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
       birthDate: `1990-${weekMD}`,
       address: 'Av. Senhor do Bonfim, 88 - Centro',
       creditLimit: 400.0,
+      totalDebt: 250.0,
+      totalPaid: 250.0,
       currentDebt: 0.0,
+      creditHistory: [
+        {
+          id: `tx-${tenantId}-2b`,
+          type: 'payment',
+          amount: 250.0,
+          description: 'Quitação total (PIX)',
+          paymentMethod: 'pix',
+          createdAt: new Date(now.getTime() - 3 * 86400000).toISOString(),
+        },
+        {
+          id: `tx-${tenantId}-2a`,
+          type: 'charge',
+          amount: 250.0,
+          description: 'Compra no Crediário',
+          createdAt: new Date(now.getTime() - 10 * 86400000).toISOString(),
+        },
+      ],
       notes: 'Paga sempre pontual no PIX',
       createdAt: new Date().toISOString(),
     },
@@ -189,7 +255,26 @@ const INITIAL_DEMO_CLIENTS = (tenantId: string): Client[] => {
       birthDate: `1997-${monthOtherDay}`,
       address: 'Rua da Bahia, 500 - Ondina',
       creditLimit: 800.0,
+      totalDebt: 400.0,
+      totalPaid: 160.0,
       currentDebt: 240.0,
+      creditHistory: [
+        {
+          id: `tx-${tenantId}-3b`,
+          type: 'payment',
+          amount: 160.0,
+          description: 'Baixa parcial (Dinheiro)',
+          paymentMethod: 'dinheiro',
+          createdAt: new Date(now.getTime() - 4 * 86400000).toISOString(),
+        },
+        {
+          id: `tx-${tenantId}-3a`,
+          type: 'charge',
+          amount: 400.0,
+          description: 'Compra no Crediário',
+          createdAt: new Date(now.getTime() - 8 * 86400000).toISOString(),
+        },
+      ],
       notes: 'Em débito há 5 dias - envio de lembrete cordial',
       createdAt: new Date().toISOString(),
     },
@@ -334,18 +419,75 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Client Actions
   const addClient = async (data: Omit<Client, 'id' | 'tenantId' | 'createdAt'>): Promise<Client> => {
+    const nowIso = new Date().toISOString();
+    const initialPaid = Math.max(0, Number(data.totalPaid ?? 0) || 0);
+    const initialTotalDebt =
+      data.totalDebt !== undefined
+        ? Math.max(0, Number(data.totalDebt) || 0)
+        : Math.max(0, Number(data.currentDebt ?? 0) || 0) + initialPaid;
+    const remainingDebt =
+      data.totalDebt !== undefined
+        ? Math.max(0, initialTotalDebt - initialPaid)
+        : Math.max(0, Number(data.currentDebt ?? 0) || 0);
+
+    const autoHistory: ClientCreditTransaction[] = data.creditHistory ? [...data.creditHistory] : [];
+    if (!data.creditHistory) {
+      if (initialPaid > 0) {
+        autoHistory.push({
+          id: `tx-${Date.now()}-pay`,
+          type: 'payment',
+          amount: initialPaid,
+          description: 'Baixa / Pagamento registrado no cadastro',
+          createdAt: nowIso,
+        });
+      }
+      if (initialTotalDebt > 0) {
+        autoHistory.push({
+          id: `tx-${Date.now()}-debt`,
+          type: 'charge',
+          amount: initialTotalDebt,
+          description: 'Valor total cadastrado no crediário',
+          createdAt: nowIso,
+        });
+      }
+    }
+
     const newClient: Client = {
       ...data,
+      totalDebt: initialTotalDebt,
+      totalPaid: initialPaid,
+      currentDebt: remainingDebt,
+      creditHistory: autoHistory,
       id: `cli-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       tenantId: currentTenant?.id || 'default',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     saveClients([newClient, ...clients]);
     return newClient;
   };
 
   const updateClient = async (id: string, updates: Partial<Client>) => {
-    const updated = clients.map(c => c.id === id ? { ...c, ...updates } : c);
+    const updated = clients.map(c => {
+      if (c.id !== id) return c;
+      const merged: Client = {
+        ...c,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      };
+      // Keep remaining currentDebt consistent whenever totalDebt or totalPaid is updated
+      if (updates.totalDebt !== undefined || updates.totalPaid !== undefined) {
+        const nextTotalDebt = Math.max(0, Number(merged.totalDebt ?? merged.currentDebt) || 0);
+        const nextTotalPaid = Math.max(0, Number(merged.totalPaid ?? 0) || 0);
+        merged.totalDebt = nextTotalDebt;
+        merged.totalPaid = nextTotalPaid;
+        merged.currentDebt =
+          updates.currentDebt !== undefined && updates.totalDebt === undefined && updates.totalPaid === undefined
+            ? Math.max(0, Number(updates.currentDebt) || 0)
+            : Math.max(0, nextTotalDebt - nextTotalPaid);
+      }
+      return merged;
+    });
     saveClients(updated);
   };
 
@@ -354,13 +496,66 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     saveClients(filtered);
   };
 
-  const recordClientPayment = async (clientId: string, amount: number) => {
+  const recordClientPayment = async (
+    clientId: string,
+    amount: number,
+    options?: { description?: string; paymentMethod?: PaymentMethod }
+  ) => {
+    const validAmount = Number(amount);
+    if (!validAmount || validAmount <= 0) return;
+
     const updated = clients.map(c => {
-      if (c.id === clientId) {
-        const newDebt = Math.max(0, c.currentDebt - amount);
-        return { ...c, currentDebt: newDebt };
-      }
-      return c;
+      if (c.id !== clientId) return c;
+      const fin = getClientFinancials(c);
+      const effectivePaid = fin.remainingDebt > 0 ? Math.min(validAmount, fin.remainingDebt) : validAmount;
+      const newTotalPaid = Number((fin.totalPaid + effectivePaid).toFixed(2));
+      const newRemainingDebt = Math.max(0, Number((fin.totalDebt - newTotalPaid).toFixed(2)));
+      const newTx: ClientCreditTransaction = {
+        id: `tx-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        type: 'payment',
+        amount: effectivePaid,
+        description: options?.description?.trim() || 'Baixa de pagamento recebida',
+        paymentMethod: options?.paymentMethod,
+        createdAt: new Date().toISOString(),
+      };
+
+      return {
+        ...c,
+        totalDebt: fin.totalDebt,
+        totalPaid: newTotalPaid,
+        currentDebt: newRemainingDebt,
+        creditHistory: [newTx, ...(c.creditHistory || [])],
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    saveClients(updated);
+  };
+
+  const addClientDebt = async (clientId: string, amount: number, description?: string) => {
+    const validAmount = Number(amount);
+    if (!validAmount || validAmount <= 0) return;
+
+    const updated = clients.map(c => {
+      if (c.id !== clientId) return c;
+      const fin = getClientFinancials(c);
+      const newTotalDebt = Number((fin.totalDebt + validAmount).toFixed(2));
+      const newRemainingDebt = Math.max(0, Number((newTotalDebt - fin.totalPaid).toFixed(2)));
+      const newTx: ClientCreditTransaction = {
+        id: `tx-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        type: 'charge',
+        amount: validAmount,
+        description: description?.trim() || 'Novo débito lançado no crediário',
+        createdAt: new Date().toISOString(),
+      };
+
+      return {
+        ...c,
+        totalDebt: newTotalDebt,
+        totalPaid: fin.totalPaid,
+        currentDebt: newRemainingDebt,
+        creditHistory: [newTx, ...(c.creditHistory || [])],
+        updatedAt: new Date().toISOString(),
+      };
     });
     saveClients(updated);
   };
@@ -418,13 +613,28 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
     saveProducts(updatedProducts);
 
-    // 2. If crediario (a prazo), add to client debt
+    // 2. If crediario (a prazo), add to client totalDebt, currentDebt and history
     if (data.paymentMethod === 'crediario' && data.clientId) {
       const updatedClients = clients.map(client => {
         if (client.id === data.clientId) {
+          const fin = getClientFinancials(client);
+          const newTotalDebt = Number((fin.totalDebt + total).toFixed(2));
+          const newRemaining = Math.max(0, Number((newTotalDebt - fin.totalPaid).toFixed(2)));
+          const newTx: ClientCreditTransaction = {
+            id: `tx-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+            type: 'charge',
+            amount: total,
+            description: `Compra no Crediário (${newSale.code})`,
+            saleId: newSale.id,
+            createdAt: new Date().toISOString(),
+          };
           return {
             ...client,
-            currentDebt: client.currentDebt + total,
+            totalDebt: newTotalDebt,
+            totalPaid: fin.totalPaid,
+            currentDebt: newRemaining,
+            creditHistory: [newTx, ...(client.creditHistory || [])],
+            updatedAt: new Date().toISOString(),
           };
         }
         return client;
@@ -468,6 +678,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updateClient,
       deleteClient,
       recordClientPayment,
+      addClientDebt,
       createSale,
       metrics: {
         todaySalesCount,

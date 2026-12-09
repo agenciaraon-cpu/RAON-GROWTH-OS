@@ -40,15 +40,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   return (
     <div className="space-y-6">
       {/* 1. Header Banner */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-linear-to-r from-[#0B1225] via-[#15234A] to-[#0B1225] text-white border border-app-primary/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6 relative overflow-hidden">
+      <div className="p-4 sm:p-6 md:p-8 rounded-3xl bg-linear-to-r from-[#0B1225] via-[#15234A] to-[#0B1225] text-white border border-app-primary/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 relative overflow-hidden">
         {/* Glow */}
         <div 
           className="absolute top-0 right-0 w-80 h-80 rounded-full blur-3xl pointer-events-none opacity-20"
           style={{ backgroundColor: colorThemeOption.hex }} 
         />
 
-        <div className="relative z-10 flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#0E172E] border-2 border-app-primary/40 overflow-hidden flex items-center justify-center shrink-0 shadow-lg">
+        <div className="relative z-10 flex items-center gap-3 sm:gap-4">
+          <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-[#0E172E] border-2 border-app-primary/40 overflow-hidden flex items-center justify-center shrink-0 shadow-lg">
             {currentUser?.avatarUrl ? (
               <img 
                 src={currentUser.avatarUrl} 
@@ -172,7 +172,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
       )}
 
       {/* 2. Key Indicator Cards (KPIs) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* Vendas do Dia */}
         <div className="p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs hover:border-[#345CF3]/40 transition">
           <div className="flex items-center justify-between">
@@ -248,7 +248,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         </div>
 
         {/* Produtos em Estoque */}
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs hover:border-cyan-500/40 transition">
+        <div className="col-span-2 lg:col-span-1 p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs hover:border-cyan-500/40 transition">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Produtos & Roupas
@@ -470,7 +470,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
             </div>
           ) : (
             /* Real State / Call to Action */
-            <div className="h-56 p-8 flex flex-col items-center justify-center text-center rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800">
+            <div className="min-h-52 p-5 sm:p-8 flex flex-col items-center justify-center text-center rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800">
               <div className="w-12 h-12 rounded-2xl bg-[#345CF3]/10 text-[#345CF3] flex items-center justify-center mb-3">
                 <ShoppingCart className="w-6 h-6" />
               </div>
@@ -480,17 +480,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
               <p className="text-xs text-slate-400 mt-1 max-w-sm">
                 Cadastre roupas, sapatos e produtos para lançar vendas rápidas no balcão com cálculo automático de troco e baixa no estoque.
               </p>
-              <div className="mt-4 flex items-center gap-2">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button
                   onClick={() => onNavigate('pos')}
-                  className="px-4 py-2 rounded-xl bg-[#345CF3] text-white text-xs font-bold hover:bg-[#2849d4] transition shadow-md shadow-[#345CF3]/20 flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#345CF3] text-white text-xs font-bold hover:bg-[#2849d4] transition shadow-md shadow-[#345CF3]/20 flex items-center gap-1.5 cursor-pointer"
                 >
                   <ShoppingCart className="w-3.5 h-3.5" />
                   <span>Abrir Frente de Caixa (PDV)</span>
                 </button>
                 <button
                   onClick={() => onNavigate('products')}
-                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <Package className="w-3.5 h-3.5" />
                   <span>Cadastrar Produtos</span>

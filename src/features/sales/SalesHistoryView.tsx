@@ -58,8 +58,8 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
       </div>
 
       {/* Search Bar */}
-      <div className="p-4 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
+      <div className="p-4 rounded-3xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md w-full">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
           <input
             type="text"
@@ -75,8 +75,56 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
         </span>
       </div>
 
-      {/* Sales Table */}
-      <div className="bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
+      {/* Mobile Cards (md:hidden) */}
+      <div className="space-y-3 md:hidden">
+        {filteredSales.map(s => (
+          <div
+            key={s.id}
+            className="p-4 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="font-mono font-black text-xs text-app-primary block">{s.code}</span>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">{s.clientName}</p>
+                <span className="text-[11px] text-slate-400 font-mono">
+                  {new Date(s.createdAt).toLocaleString('pt-BR')}
+                </span>
+              </div>
+              <div className="text-right">
+                <span className="font-mono font-black text-base text-app-primary block">
+                  R$ {s.total.toFixed(2)}
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 uppercase text-slate-700 dark:text-slate-300">
+                  {s.paymentMethod.replace('_', ' ')}
+                </span>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500">
+                {s.items.reduce((acc, i) => acc + i.quantity, 0)} itens ({s.items.length} prod.)
+              </span>
+              <button
+                onClick={() => setSelectedSale(s)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>Ver Recibo</span>
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {filteredSales.length === 0 && (
+          <div className="p-10 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl text-slate-400 space-y-3">
+            <ShoppingBag className="w-10 h-10 mx-auto opacity-40" />
+            <p className="text-xs">Nenhuma venda realizada nesta loja ainda.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Sales Table */}
+      <div className="hidden md:block bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-800">

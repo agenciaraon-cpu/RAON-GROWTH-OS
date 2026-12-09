@@ -385,7 +385,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
         </div>
 
         {/* Right Side: Cart Summary & Checkout (4-5 cols) */}
-        <div className="lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-lg space-y-4 sticky top-24">
+        <div className="lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-lg space-y-4 lg:sticky lg:top-24">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-4 h-4 text-app-primary" />
@@ -502,18 +502,27 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                           }}
                           className="w-full px-3 py-2 text-left hover:bg-app-light/50 dark:hover:bg-slate-800/80 transition flex items-center justify-between gap-2 cursor-pointer"
                         >
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                              {c.name}
-                            </p>
-                            <p className="text-[10px] text-slate-500 font-mono flex items-center gap-2">
-                              <span>{c.phone}</span>
-                              {c.birthDate && (
-                                <span className="text-rose-500 font-semibold">
-                                  • Nasc: {formatBirthDateBR(c.birthDate)}
-                                </span>
-                              )}
-                            </p>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {c.photoUrl && (
+                              <img
+                                src={c.photoUrl}
+                                alt={c.name}
+                                className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                {c.name}
+                              </p>
+                              <p className="text-[10px] text-slate-500 font-mono flex items-center gap-2">
+                                <span>{c.phone}</span>
+                                {c.birthDate && (
+                                  <span className="text-rose-500 font-semibold">
+                                    • Nasc: {formatBirthDateBR(c.birthDate)}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
                           </div>
                           {c.currentDebt > 0 && (
                             <span className="text-[9px] font-mono font-bold text-amber-500 shrink-0">

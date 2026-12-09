@@ -284,9 +284,9 @@ export const ProductsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-linear-to-r from-[#0B1225] via-[#15234A] to-[#0B1225] text-white border border-app-primary/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="p-4 sm:p-6 md:p-8 rounded-3xl bg-linear-to-r from-[#0B1225] via-[#15234A] to-[#0B1225] text-white border border-app-primary/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-app-primary bg-app-light px-2.5 py-0.5 rounded-full border border-app-primary/30">
               CATÁLOGO DE PRODUTOS & ROUPAS
             </span>
@@ -294,7 +294,7 @@ export const ProductsView: React.FC = () => {
               Loja: {currentTenant?.name}
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-1.5">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-white mt-1.5">
             Cadastro de Roupas & Produtos
           </h1>
           <p className="text-xs text-slate-300 max-w-xl mt-1">
@@ -304,7 +304,7 @@ export const ProductsView: React.FC = () => {
 
         <button
           onClick={openNewProductModal}
-          className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-app-gradient hover:opacity-95 text-white font-bold text-xs transition shadow-lg shadow-app-glow shrink-0 cursor-pointer"
+          className="w-full md:w-auto flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-app-gradient hover:opacity-95 text-white font-bold text-xs transition shadow-lg shadow-app-glow shrink-0 cursor-pointer min-h-[44px]"
         >
           <Plus className="w-4 h-4" />
           <span>Cadastrar Nova Roupa / Produto</span>
@@ -341,8 +341,120 @@ export const ProductsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Products Table */}
-      <div className="bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
+      {/* Mobile Products Cards (md:hidden) */}
+      <div className="space-y-3 md:hidden">
+        {filteredProducts.map(p => {
+          const isLow = p.currentStock <= p.minStock;
+          const margin = p.salePrice > 0 ? Math.round(((p.salePrice - p.costPrice) / p.salePrice) * 100) : 0;
+          const productImgs = p.images && p.images.length > 0 ? p.images : (p.imageUrl ? [p.imageUrl] : []);
+
+          return (
+            <div
+              key={p.id}
+              className="p-4 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
+            >
+              <div className="flex items-start gap-3">
+                <div className="relative w-14 h-14 rounded-xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
+                  {productImgs[0] ? (
+                    <img src={productImgs[0]} alt={p.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-400">
+                      <Shirt className="w-5 h-5" />
+                    </div>
+                  )}
+                  {productImgs.length > 1 && (
+                    <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-white text-[9px] font-bold">
+                      +{productImgs.length - 1}
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                    {p.name}
+                  </h4>
+                  <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                    {p.sku} • {p.category}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {p.color ? `Cor: ${p.color}` : ''} {p.size ? `• Tam: ${p.size}` : ''}
+                  </p>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <span className="text-sm font-black text-app-primary font-mono block">
+                    R$ {p.salePrice.toFixed(2)}
+                  </span>
+                  <span className="text-[10px] text-emerald-500 font-bold">
+                    +{margin}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => adjustStock(p.id, -1)}
+                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold flex items-center justify-center cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <span
+                    className={`text-xs font-mono font-extrabold px-1.5 ${
+                      p.currentStock === 0 ? 'text-red-500' : isLow ? 'text-amber-500' : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    {p.currentStock} un
+                  </span>
+                  <button
+                    onClick={() => adjustStock(p.id, 1)}
+                    className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold flex items-center justify-center cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => openEditModal(p)}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm(`Deseja realmente excluir "${p.name}"?`)) {
+                        deleteProduct(p.id);
+                      }
+                    }}
+                    className="min-w-[38px] min-h-[38px] rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center cursor-pointer"
+                    title="Excluir"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {filteredProducts.length === 0 && (
+          <div className="p-10 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl text-slate-400 space-y-3">
+            <Package className="w-10 h-10 mx-auto opacity-40" />
+            <p className="text-xs">Nenhum produto cadastrado nesta categoria ainda.</p>
+            <button
+              onClick={openNewProductModal}
+              className="text-xs font-bold text-app-primary hover:underline cursor-pointer"
+            >
+              + Cadastrar primeiro produto agora
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Products Table */}
+      <div className="hidden md:block bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-800">

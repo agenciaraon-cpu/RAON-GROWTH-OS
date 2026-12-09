@@ -5,6 +5,7 @@ import { RetailDataProvider } from './context/RetailDataContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { Breadcrumbs } from './components/layout/Breadcrumbs';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 
 // Features
 import { LoginView } from './features/auth/LoginView';
@@ -175,8 +176,8 @@ function AppContent() {
 
       {/* Main Content Area */}
       <main 
-        className={`pt-24 pb-12 px-6 sm:px-8 transition-all duration-300 ease-in-out ${
-          sidebarCollapsed ? 'ml-20' : 'ml-72'
+        className={`pt-18 pb-24 px-3.5 sm:px-6 md:pt-24 md:pb-12 md:px-8 transition-all duration-300 ease-in-out ${
+          sidebarCollapsed ? 'md:ml-20' : 'md:ml-72'
         }`}
       >
         <div className="max-w-7xl mx-auto">
@@ -189,6 +190,12 @@ function AppContent() {
           {renderCurrentView()}
         </div>
       </main>
+
+      {/* Mobile Bottom Tab Bar & Drawer */}
+      <MobileBottomNav
+        currentRoute={currentRoute}
+        onRouteChange={setCurrentRoute}
+      />
 
       {/* Global Modals */}
       <CreateTenantModal

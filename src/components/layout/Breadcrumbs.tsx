@@ -38,19 +38,19 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({
   onRouteChange,
 }) => {
   return (
-    <nav className="flex items-center gap-2 text-xs text-slate-400 mb-6">
+    <nav className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-400 mb-3.5 md:mb-6 overflow-hidden">
       <button 
         onClick={() => onRouteChange('overview')}
-        className="flex items-center gap-1.5 hover:text-app-primary transition font-medium"
+        className="flex items-center gap-1.5 hover:text-app-primary transition font-medium min-w-0 cursor-pointer"
       >
-        <Home className="w-3.5 h-3.5" />
-        <span>{tenantName || 'Varejou'}</span>
+        <Home className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate max-w-[150px] sm:max-w-xs">{tenantName || 'Varejou'}</span>
       </button>
 
       {currentRoute !== 'overview' && (
         <>
-          <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700" />
-          <span className="font-semibold text-slate-800 dark:text-slate-200">
+          <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0" />
+          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
             {ROUTE_LABELS[currentRoute] || currentRoute}
           </span>
         </>

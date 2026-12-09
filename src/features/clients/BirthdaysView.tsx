@@ -89,7 +89,7 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({ onNavigate }) => {
       </div>
 
       {/* KPI Cards: Dia, Semana, Mês, Total */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => setPeriodTab('hoje')}
@@ -263,13 +263,22 @@ export const BirthdaysView: React.FC<BirthdaysViewProps> = ({ onNavigate }) => {
             >
               <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      {item.client.name}
-                    </h3>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 font-mono">
-                      <Phone className="w-3 h-3 text-[#17B897]" />
-                      <span>{item.client.phone}</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.client.photoUrl && (
+                      <img
+                        src={item.client.photoUrl}
+                        alt={item.client.name}
+                        className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                        {item.client.name}
+                      </h3>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 font-mono">
+                        <Phone className="w-3 h-3 text-[#17B897]" />
+                        <span>{item.client.phone}</span>
+                      </div>
                     </div>
                   </div>
 

@@ -185,6 +185,16 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface ClientCreditTransaction {
+  id: string;
+  type: 'charge' | 'payment';
+  amount: number;
+  description: string;
+  paymentMethod?: PaymentMethod;
+  saleId?: string;
+  createdAt: string;
+}
+
 export interface Client {
   id: string;
   tenantId: string;
@@ -194,10 +204,15 @@ export interface Client {
   cpf?: string;
   birthDate?: string; // YYYY-MM-DD
   address?: string;
+  photoUrl?: string;
   creditLimit: number;
-  currentDebt: number;
+  totalDebt?: number; // Total acumulado devido pelo cliente
+  totalPaid?: number; // Total já pago / baixado
+  currentDebt: number; // Saldo restante a pagar
+  creditHistory?: ClientCreditTransaction[];
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SaleItem {
