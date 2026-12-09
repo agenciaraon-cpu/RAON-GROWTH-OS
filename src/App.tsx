@@ -14,6 +14,7 @@ import { ForgotPasswordModal } from './features/auth/ForgotPasswordModal';
 import { OnboardingView } from './features/auth/OnboardingView';
 import { SupabaseSetupModal } from './features/auth/SupabaseSetupModal';
 import { PaymentCheckoutView } from './features/payment/PaymentCheckoutView';
+import { BlockedAccessView } from './features/auth/BlockedAccessView';
 
 import { DashboardOverview } from './features/dashboard/DashboardOverview';
 import { ProfileView } from './features/profile/ProfileView';
@@ -35,7 +36,16 @@ import { SalesHistoryView } from './features/sales/SalesHistoryView';
 import { AppNavigationRoute } from './types';
 
 function AppContent() {
-  const { isAuthenticated, isLoading, userTenants, currentTenant, hasPaidAccess } = useAuth();
+  const {
+    isAuthenticated,
+    isLoading,
+    userTenants,
+    currentTenant,
+    hasPaidAccess,
+    isAccessBlocked,
+    isPlatformAdmin,
+    toggleStoreBlock,
+  } = useAuth();
 
   // Navigation route
   const [currentRoute, setCurrentRoute] = useState<AppNavigationRoute>('overview');
@@ -105,7 +115,12 @@ function AppContent() {
     );
   }
 
-  // Acesso Bloqueado antes de confirmar pagamento (exceto Admin Geral)
+  // Bloqueio manual pelo Gestor Máximo (impede acesso até liberação)
+  if (!isPlatformAdmin && isAccessBlocked) {
+    return <BlockedAccessView />;
+  }
+
+  // Acesso Bloqueado antes de confirmar pagamento (exceto Admin Geral e contas liberadas)
   if (!hasPaidAccess) {
     return <PaymentCheckoutView />;
   }
@@ -142,7 +157,7 @@ function AppContent() {
       case 'team':
         return <TeamManagementView />;
       case 'raon_admin':
-        return <RaonAdminView />;
+        return <RaonAdminView onNavigate={setCurrentRoute} />;
       case 'support':
         return <SupportView />;
       default:
@@ -176,11 +191,26 @@ function AppContent() {
 
       {/* Main Content Area */}
       <main 
-        className={`pt-18 pb-24 px-3.5 sm:px-6 md:pt-24 md:pb-12 md:px-8 transition-all duration-300 ease-in-out ${
+        className={`pt-32 pb-8 px-3.5 sm:px-6 md:pt-24 md:pb-12 md:px-8 transition-all duration-300 ease-in-out ${
           sidebarCollapsed ? 'md:ml-20' : 'md:ml-72'
         }`}
       >
         <div className="max-w-7xl mx-auto">
+          {isPlatformAdmin && currentTenant?.isBlocked && (
+            <div className="mb-4 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-red-600 dark:text-red-400">
+                Modo Gestor: você está visualizando "{currentTenant.name}" (esta loja está BLOQUEADA para o lojista).
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleStoreBlock(currentTenant.id, false)}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] self-start sm:self-auto cursor-pointer"
+              >
+                Liberar Acesso da Loja
+              </button>
+            </div>
+          )}
+
           <Breadcrumbs
             currentRoute={currentRoute}
             tenantName={currentTenant?.name}

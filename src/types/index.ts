@@ -36,8 +36,26 @@ export interface Tenant {
   status: TenantStatus;
   paymentStatus?: 'pending' | 'confirmed';
   accentColor?: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  isBlocked?: boolean;
+  blockedAt?: string;
+  blockedReason?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ManagedStoreRecord {
+  tenant: Tenant;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  paymentStatus: 'pending' | 'confirmed';
+  isBlocked: boolean;
+  isPaymentExempt: boolean;
+  blockedAt?: string;
+  blockedReason?: string;
+  registeredAt: string;
 }
 
 export interface Role {

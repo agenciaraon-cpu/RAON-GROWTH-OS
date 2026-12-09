@@ -1,7 +1,7 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { 
   Profile, Tenant, TenantMember, RoleCode, 
-  TenantSettings, TenantInvitation, AuditLog 
+  TenantSettings, TenantInvitation, ManagedStoreRecord 
 } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
@@ -22,11 +22,14 @@ interface AuthContextType {
   currentUser: Profile | null;
   currentTenant: Tenant | null;
   userTenants: Tenant[];
+  managedStores: ManagedStoreRecord[];
   currentMemberRole: RoleCode | null;
   tenantMembers: TenantMember[];
   tenantSettings: TenantSettings | null;
   isPlatformAdmin: boolean;
   hasPaidAccess: boolean;
+  isAccessBlocked: boolean;
+  blockedReason?: string;
   invitations: TenantInvitation[];
 
   // Actions
@@ -47,11 +50,16 @@ interface AuthContextType {
   inviteMember: (email: string, roleCode: RoleCode) => Promise<{ success: boolean; error?: string }>;
   updateMemberRole: (memberId: string, roleCode: RoleCode) => Promise<{ success: boolean; error?: string }>;
   removeMember: (memberId: string) => Promise<{ success: boolean; error?: string }>;
+  toggleStoreBlock: (tenantId: string, blocked: boolean, reason?: string) => void;
+  refreshManagedStores: () => void;
   hasRole: (roles: RoleCode | RoleCode[]) => boolean;
   setSandboxMode: (enabled: boolean) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const GLOBAL_STORES_KEY = 'varejou_global_stores';
+const EXEMPT_FREE_EMAILS = ['sandradanila@hotmail.com', 'somosraon@gmail.com', 'agenciaraon@gmail.com'];
 
 // Initial Sandbox Mock Data (Separado, isolado e identificado)
 const SANDBOX_PROFILES: Profile[] = [
@@ -140,17 +148,197 @@ function safeParseJSON<T>(raw: string | null, fallback: T): T {
   }
 }
 
+const DEFAULT_SOMOSRAON_TENANT: Tenant = {
+  id: 'tenant-somosraon',
+  name: 'Loja Varejou RAON',
+  slug: 'loja-varejou-raon',
+  legalName: 'RAON Moda & Comércio LTDA',
+  documentNumber: '34.567.890/0001-12',
+  email: 'somosraon@gmail.com',
+  ownerName: 'Usuário Varejou (RAON)',
+  ownerEmail: 'somosraon@gmail.com',
+  phone: '(75) 98864-4742',
+  segment: 'Moda, Calçados & Variedades',
+  status: 'active',
+  paymentStatus: 'confirmed',
+  logoUrl: null,
+  createdAt: '2025-02-15T10:00:00Z',
+  updatedAt: '2025-02-15T10:00:00Z',
+};
+
+function buildMergedGlobalStores(): ManagedStoreRecord[] {
+  const existingGlobal = safeParseJSON<ManagedStoreRecord[]>(
+    localStorage.getItem(GLOBAL_STORES_KEY),
+    []
+  );
+  const storeMap = new Map<string, ManagedStoreRecord>();
+
+  // 1. Existing persisted global store records (preserve manual blocks & status)
+  for (const rec of existingGlobal) {
+    if (rec?.tenant?.id) {
+      storeMap.set(rec.tenant.id, rec);
+    }
+  }
+
+  // 2. Ensure built-in sandbox tenants exist in registry
+  for (const t of SANDBOX_TENANTS) {
+    if (!storeMap.has(t.id)) {
+      storeMap.set(t.id, {
+        tenant: {
+          ...t,
+          ownerName: 'Thiago Pinheiro',
+          ownerEmail: 'agenciaraon@gmail.com',
+        },
+        ownerName: 'Thiago Pinheiro',
+        ownerEmail: 'agenciaraon@gmail.com',
+        ownerPhone: t.phone || '(71) 98303-2979',
+        paymentStatus: 'confirmed',
+        isBlocked: false,
+        isPaymentExempt: true,
+        registeredAt: t.createdAt,
+      });
+    }
+  }
+
+  // 3. Ensure somosraon@gmail.com default store exists in registry
+  if (!storeMap.has(DEFAULT_SOMOSRAON_TENANT.id)) {
+    storeMap.set(DEFAULT_SOMOSRAON_TENANT.id, {
+      tenant: DEFAULT_SOMOSRAON_TENANT,
+      ownerName: 'Usuário Varejou (RAON)',
+      ownerEmail: 'somosraon@gmail.com',
+      ownerPhone: DEFAULT_SOMOSRAON_TENANT.phone || '(75) 98864-4742',
+      paymentStatus: 'confirmed',
+      isBlocked: false,
+      isPaymentExempt: true,
+      registeredAt: DEFAULT_SOMOSRAON_TENANT.createdAt,
+    });
+  }
+
+  // 4. Merge all accounts from varejou_registered_accounts
+  const accounts = safeParseJSON<any[]>(
+    localStorage.getItem('varejou_registered_accounts'),
+    []
+  );
+  for (const acc of accounts) {
+    const email = (acc?.email || acc?.profile?.email || '').trim().toLowerCase();
+    const tenant: Tenant | undefined = acc?.tenant;
+    if (!tenant?.id) continue;
+
+    const existing = storeMap.get(tenant.id);
+    const isExempt = EXEMPT_FREE_EMAILS.includes(email);
+    const isBlocked = existing?.isBlocked ?? Boolean(acc?.isBlocked || tenant.isBlocked || tenant.status === 'suspended');
+    const paymentStatus: 'pending' | 'confirmed' =
+      isExempt || existing?.paymentStatus === 'confirmed' || acc?.profile?.paymentStatus === 'confirmed' || tenant.paymentStatus === 'confirmed'
+        ? 'confirmed'
+        : 'pending';
+
+    storeMap.set(tenant.id, {
+      tenant: {
+        ...tenant,
+        ...(existing?.tenant || {}),
+        name: tenant.name || existing?.tenant?.name || 'Loja Sem Nome',
+        phone: tenant.phone || acc?.profile?.phone || existing?.ownerPhone || '',
+        ownerName: acc?.profile?.fullName || tenant.ownerName || existing?.ownerName || email,
+        ownerEmail: email || tenant.ownerEmail || existing?.ownerEmail,
+        paymentStatus,
+        isBlocked,
+        status: isBlocked ? 'suspended' : paymentStatus === 'confirmed' ? 'active' : 'pending_payment',
+        blockedAt: existing?.blockedAt,
+        blockedReason: existing?.blockedReason,
+      },
+      ownerName: acc?.profile?.fullName || existing?.ownerName || 'Lojista',
+      ownerEmail: email || existing?.ownerEmail || '',
+      ownerPhone: tenant.phone || acc?.profile?.phone || existing?.ownerPhone || '',
+      paymentStatus,
+      isBlocked,
+      isPaymentExempt: isExempt || Boolean(existing?.isPaymentExempt),
+      blockedAt: existing?.blockedAt,
+      blockedReason: existing?.blockedReason,
+      registeredAt: tenant.createdAt || existing?.registeredAt || new Date().toISOString(),
+    });
+  }
+
+  // 5. Scan all varejou_user_tenants_* keys (captures sandradanila@hotmail.com OnboardingView stores and multi-store owners)
+  if (typeof window !== 'undefined' && window.localStorage) {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('varejou_user_tenants_')) continue;
+      const ownerEmail = key.replace('varejou_user_tenants_', '').trim().toLowerCase();
+      const userStores = safeParseJSON<Tenant[]>(localStorage.getItem(key), []);
+      const matchedAcc = accounts.find(a => (a?.email || '').toLowerCase() === ownerEmail);
+
+      for (const t of userStores) {
+        if (!t?.id) continue;
+        const existing = storeMap.get(t.id);
+        const isExempt = EXEMPT_FREE_EMAILS.includes(ownerEmail);
+        const isBlocked = existing?.isBlocked ?? Boolean(t.isBlocked || t.status === 'suspended');
+        const defaultName =
+          ownerEmail === 'sandradanila@hotmail.com'
+            ? 'Sandra Danila'
+            : matchedAcc?.profile?.fullName || t.ownerName || existing?.ownerName || ownerEmail;
+        const paymentStatus: 'pending' | 'confirmed' =
+          isExempt || existing?.paymentStatus === 'confirmed' || t.paymentStatus === 'confirmed' || t.status === 'active'
+            ? 'confirmed'
+            : 'pending';
+
+        storeMap.set(t.id, {
+          tenant: {
+            ...t,
+            ...(existing?.tenant || {}),
+            name: t.name || existing?.tenant?.name || 'Loja Cadastrada',
+            phone: t.phone || existing?.ownerPhone || matchedAcc?.profile?.phone || '',
+            ownerName: defaultName,
+            ownerEmail,
+            paymentStatus,
+            isBlocked,
+            status: isBlocked ? 'suspended' : paymentStatus === 'confirmed' ? 'active' : 'pending_payment',
+            blockedAt: existing?.blockedAt,
+            blockedReason: existing?.blockedReason,
+          },
+          ownerName: defaultName,
+          ownerEmail,
+          ownerPhone: t.phone || existing?.ownerPhone || matchedAcc?.profile?.phone || '',
+          paymentStatus,
+          isBlocked,
+          isPaymentExempt: isExempt || Boolean(existing?.isPaymentExempt),
+          blockedAt: existing?.blockedAt,
+          blockedReason: existing?.blockedReason,
+          registeredAt: t.createdAt || existing?.registeredAt || new Date().toISOString(),
+        });
+      }
+    }
+  }
+
+  const merged = Array.from(storeMap.values()).sort(
+    (a, b) => new Date(b.registeredAt).getTime() - new Date(a.registeredAt).getTime()
+  );
+
+  try {
+    localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(merged));
+  } catch {
+    // ignore storage quota errors
+  }
+
+  return merged;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSandboxMode, setIsSandboxModeState] = useState<boolean>(() => {
     return !isSupabaseConfigured;
   });
 
+  const [managedStores, setManagedStores] = useState<ManagedStoreRecord[]>(() => buildMergedGlobalStores());
+
   const [currentUser, setCurrentUser] = useState<Profile | null>(() => {
     return safeParseJSON<Profile | null>(localStorage.getItem('raon_user'), null);
   });
 
   const [userTenants, setUserTenants] = useState<Tenant[]>(() => {
+    const savedUser = safeParseJSON<Profile | null>(localStorage.getItem('raon_user'), null);
+    if (savedUser?.isPlatformAdmin) {
+      return buildMergedGlobalStores().map(ms => ms.tenant);
+    }
     return safeParseJSON<Tenant[]>(localStorage.getItem('raon_tenants'), SANDBOX_TENANTS);
   });
 
@@ -231,8 +419,188 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   });
 
-  // Current active tenant
-  const currentTenant = userTenants.find(t => t.id === currentTenantId) || userTenants[0] || null;
+  // Helper to sync a store up to the global registry
+  const upsertStoreInRegistry = useCallback(
+    (
+      tenant: Tenant,
+      ownerInfo: { ownerName: string; ownerEmail: string; ownerPhone?: string; paymentStatus?: 'pending' | 'confirmed'; isBlocked?: boolean }
+    ) => {
+      const email = ownerInfo.ownerEmail.trim().toLowerCase();
+      const isExempt = EXEMPT_FREE_EMAILS.includes(email);
+      const currentList = buildMergedGlobalStores();
+      const existing = currentList.find(item => item.tenant.id === tenant.id);
+
+      const isBlocked = ownerInfo.isBlocked ?? existing?.isBlocked ?? Boolean(tenant.isBlocked || tenant.status === 'suspended');
+      const paymentStatus: 'pending' | 'confirmed' =
+        isExempt || ownerInfo.paymentStatus === 'confirmed' || tenant.paymentStatus === 'confirmed' || existing?.paymentStatus === 'confirmed'
+          ? 'confirmed'
+          : 'pending';
+
+      const updatedRecord: ManagedStoreRecord = {
+        tenant: {
+          ...tenant,
+          ownerName: ownerInfo.ownerName || tenant.ownerName || existing?.ownerName || email,
+          ownerEmail: email,
+          phone: ownerInfo.ownerPhone || tenant.phone || existing?.ownerPhone || '',
+          paymentStatus,
+          isBlocked,
+          status: isBlocked ? 'suspended' : paymentStatus === 'confirmed' ? 'active' : 'pending_payment',
+        },
+        ownerName: ownerInfo.ownerName || existing?.ownerName || email,
+        ownerEmail: email,
+        ownerPhone: ownerInfo.ownerPhone || tenant.phone || existing?.ownerPhone || '',
+        paymentStatus,
+        isBlocked,
+        isPaymentExempt: isExempt,
+        blockedAt: isBlocked ? existing?.blockedAt || new Date().toISOString() : undefined,
+        blockedReason: isBlocked ? existing?.blockedReason : undefined,
+        registeredAt: tenant.createdAt || existing?.registeredAt || new Date().toISOString(),
+      };
+
+      const nextList = [
+        updatedRecord,
+        ...currentList.filter(item => item.tenant.id !== tenant.id),
+      ];
+      localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(nextList));
+      setManagedStores(nextList);
+      return nextList;
+    },
+    []
+  );
+
+  const refreshManagedStores = useCallback(() => {
+    const merged = buildMergedGlobalStores();
+    setManagedStores(merged);
+
+    if (currentUser?.isPlatformAdmin) {
+      setUserTenants(merged.map(m => m.tenant));
+    } else if (currentUser) {
+      // Sync block/payment status into active userTenants
+      setUserTenants(prev =>
+        prev.map(t => {
+          const globalRec = merged.find(m => m.tenant.id === t.id);
+          if (!globalRec) return t;
+          return {
+            ...t,
+            status: globalRec.tenant.status,
+            isBlocked: globalRec.isBlocked,
+            blockedAt: globalRec.blockedAt,
+            blockedReason: globalRec.blockedReason,
+            paymentStatus: globalRec.paymentStatus,
+          };
+        })
+      );
+    }
+  }, [currentUser]);
+
+  const toggleStoreBlock = useCallback(
+    (tenantId: string, blocked: boolean, reason?: string) => {
+      const currentList = buildMergedGlobalStores();
+      const target = currentList.find(m => m.tenant.id === tenantId);
+      if (!target) return;
+
+      const blockedAt = blocked ? new Date().toISOString() : undefined;
+      const blockedReason = blocked
+        ? reason || 'Acesso suspenso pelo gestor da plataforma por pendência de pagamento.'
+        : undefined;
+
+      const updatedGlobal = currentList.map(rec => {
+        if (rec.tenant.id !== tenantId) return rec;
+        const restoredStatus =
+          rec.paymentStatus === 'confirmed' || rec.isPaymentExempt ? 'active' : 'pending_payment';
+        return {
+          ...rec,
+          isBlocked: blocked,
+          blockedAt,
+          blockedReason,
+          tenant: {
+            ...rec.tenant,
+            isBlocked: blocked,
+            blockedAt,
+            blockedReason,
+            status: (blocked ? 'suspended' : restoredStatus) as Tenant['status'],
+          },
+        };
+      });
+
+      localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(updatedGlobal));
+      setManagedStores(updatedGlobal);
+
+      // Update varejou_registered_accounts if present
+      const accounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
+      if (accounts.length > 0) {
+        const updatedAccounts = accounts.map(acc => {
+          if (acc?.tenant?.id === tenantId || (target.ownerEmail && acc?.email?.toLowerCase() === target.ownerEmail.toLowerCase())) {
+            const restoredStatus =
+              acc?.profile?.paymentStatus === 'confirmed' || target.isPaymentExempt ? 'active' : 'pending_payment';
+            return {
+              ...acc,
+              isBlocked: blocked,
+              tenant: {
+                ...acc.tenant,
+                isBlocked: blocked,
+                blockedAt,
+                blockedReason,
+                status: blocked ? 'suspended' : restoredStatus,
+              },
+            };
+          }
+          return acc;
+        });
+        localStorage.setItem('varejou_registered_accounts', JSON.stringify(updatedAccounts));
+      }
+
+      // Update owner's per-user tenant list
+      if (target.ownerEmail) {
+        const ownerKey = `varejou_user_tenants_${target.ownerEmail.toLowerCase()}`;
+        const ownerTenants = safeParseJSON<Tenant[]>(localStorage.getItem(ownerKey), []);
+        if (ownerTenants.length > 0) {
+          const updatedOwnerTenants = ownerTenants.map(t => {
+            if (t.id !== tenantId) return t;
+            const restoredStatus =
+              t.paymentStatus === 'confirmed' || target.isPaymentExempt ? 'active' : 'pending_payment';
+            return {
+              ...t,
+              isBlocked: blocked,
+              blockedAt,
+              blockedReason,
+              status: (blocked ? 'suspended' : restoredStatus) as Tenant['status'],
+            };
+          });
+          localStorage.setItem(ownerKey, JSON.stringify(updatedOwnerTenants));
+        }
+      }
+
+      // Keep SuperAdmin's userTenants in sync
+      if (currentUser?.isPlatformAdmin) {
+        setUserTenants(updatedGlobal.map(m => m.tenant));
+      } else {
+        setUserTenants(prev =>
+          prev.map(t => {
+            if (t.id !== tenantId) return t;
+            const updatedRec = updatedGlobal.find(m => m.tenant.id === tenantId);
+            return updatedRec ? updatedRec.tenant : t;
+          })
+        );
+      }
+    },
+    [currentUser]
+  );
+
+  // Current active tenant (merged with global status for real-time enforcement)
+  const rawCurrentTenant = userTenants.find(t => t.id === currentTenantId) || userTenants[0] || null;
+  const globalMatchForCurrent = rawCurrentTenant
+    ? managedStores.find(ms => ms.tenant.id === rawCurrentTenant.id)
+    : undefined;
+  const currentTenant: Tenant | null = rawCurrentTenant
+    ? {
+        ...rawCurrentTenant,
+        isBlocked: globalMatchForCurrent?.isBlocked ?? rawCurrentTenant.isBlocked,
+        status: globalMatchForCurrent?.tenant.status ?? rawCurrentTenant.status,
+        blockedAt: globalMatchForCurrent?.blockedAt ?? rawCurrentTenant.blockedAt,
+        blockedReason: globalMatchForCurrent?.blockedReason ?? rawCurrentTenant.blockedReason,
+      }
+    : null;
 
   // Current user's role in this tenant
   const currentMembership = tenantMembers.find(
@@ -248,8 +616,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
   const hasPaidAccess = Boolean(
-    currentUser && (currentUser.isPlatformAdmin || currentUser.paymentStatus === 'confirmed')
+    currentUser &&
+      (currentUser.isPlatformAdmin ||
+        currentUser.paymentStatus === 'confirmed' ||
+        currentUser.email?.toLowerCase() === 'sandradanila@hotmail.com' ||
+        currentUser.email?.toLowerCase() === 'somosraon@gmail.com')
   );
+
+  // Block enforcement (never blocks Platform SuperAdmin)
+  const isAccessBlocked = Boolean(
+    currentUser &&
+      !currentUser.isPlatformAdmin &&
+      (currentTenant?.isBlocked ||
+        currentTenant?.status === 'suspended' ||
+        globalMatchForCurrent?.isBlocked)
+  );
+  const blockedReason = globalMatchForCurrent?.blockedReason || currentTenant?.blockedReason;
 
   const confirmPayment = async (method: 'pix' | 'cartao', transactionId?: string): Promise<void> => {
     setIsLoading(true);
@@ -276,7 +658,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 tenant: {
                   ...acc.tenant,
                   paymentStatus: 'confirmed',
-                  status: 'active',
+                  status: acc.isBlocked ? 'suspended' : 'active',
                 },
               };
             }
@@ -290,16 +672,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (currentTenant) {
       const updatedTenants = userTenants.map(t => {
         if (t.id === currentTenant.id) {
-          return {
+          const nextTenant: Tenant = {
             ...t,
             paymentStatus: 'confirmed' as const,
-            status: 'active' as const,
+            status: (t.isBlocked ? 'suspended' : 'active') as Tenant['status'],
           };
+          upsertStoreInRegistry(nextTenant, {
+            ownerName: currentUser?.fullName || nextTenant.ownerName || 'Lojista',
+            ownerEmail: currentUser?.email || nextTenant.ownerEmail || '',
+            ownerPhone: nextTenant.phone || currentUser?.phone || '',
+            paymentStatus: 'confirmed',
+          });
+          return nextTenant;
         }
         return t;
       });
       setUserTenants(updatedTenants);
       localStorage.setItem('raon_tenants', JSON.stringify(updatedTenants));
+      if (currentUser?.email) {
+        localStorage.setItem(`varejou_user_tenants_${currentUser.email.toLowerCase()}`, JSON.stringify(updatedTenants));
+      }
     }
 
     setIsLoading(false);
@@ -330,19 +722,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('raon_invitations', JSON.stringify(invitations));
   }, [invitations]);
 
+  // Listen for cross-tab store registry / block updates
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === GLOBAL_STORES_KEY ||
+        e.key === 'varejou_registered_accounts' ||
+        (e.key && e.key.startsWith('varejou_user_tenants_'))
+      ) {
+        refreshManagedStores();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [refreshManagedStores]);
+
   // Initial Auth Check (non-blocking with timeout fallback)
   useEffect(() => {
     const initAuth = async () => {
       try {
+        const merged = buildMergedGlobalStores();
+        setManagedStores(merged);
+
         const localUser = safeParseJSON<Profile | null>(localStorage.getItem('raon_user'), null);
         if (localUser) {
-          if (localUser.email?.toLowerCase() === 'sandradanila@hotmail.com') {
-            setCurrentUser({
-              ...localUser,
-              isPlatformAdmin: false,
-              accountRole: 'client',
-              paymentStatus: 'confirmed',
+          if (localUser.isPlatformAdmin) {
+            const allTenants = merged.map(m => m.tenant);
+            setUserTenants(allTenants);
+            localStorage.setItem('raon_tenants', JSON.stringify(allTenants));
+          } else {
+            if (localUser.email?.toLowerCase() === 'sandradanila@hotmail.com') {
+              setCurrentUser({
+                ...localUser,
+                isPlatformAdmin: false,
+                accountRole: 'client',
+                paymentStatus: 'confirmed',
+              });
+            }
+            const emailKey = `varejou_user_tenants_${(localUser.email || '').toLowerCase()}`;
+            const userSaved = safeParseJSON<Tenant[]>(
+              localStorage.getItem(emailKey),
+              safeParseJSON<Tenant[]>(localStorage.getItem('raon_tenants'), [])
+            );
+            const syncedTenants = userSaved.map(t => {
+              const globalRec = merged.find(m => m.tenant.id === t.id);
+              return globalRec ? globalRec.tenant : t;
             });
+            setUserTenants(syncedTenants);
           }
           setIsLoading(false);
           return;
@@ -393,6 +819,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const cleanEmail = email.trim().toLowerCase();
       const cleanPassword = password ? password.trim() : '';
+      const mergedStores = buildMergedGlobalStores();
+      setManagedStores(mergedStores);
 
       // 1. Admin Geral Verification (agenciaraon@gmail.com with Spinder10#)
       if (cleanEmail === 'agenciaraon@gmail.com') {
@@ -403,12 +831,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             accountRole: 'admin',
             paymentStatus: 'confirmed',
           };
+          const allTenants = mergedStores.map(m => m.tenant);
+          const initialTenantId = allTenants[0]?.id || SANDBOX_TENANTS[0].id;
           setCurrentUser(adminProfile);
-          setUserTenants(SANDBOX_TENANTS);
-          setCurrentTenantId(SANDBOX_TENANTS[0].id);
+          setUserTenants(allTenants);
+          setCurrentTenantId(initialTenantId);
           localStorage.setItem('raon_user', JSON.stringify(adminProfile));
-          localStorage.setItem('raon_tenants', JSON.stringify(SANDBOX_TENANTS));
-          localStorage.setItem('raon_current_tenant_id', SANDBOX_TENANTS[0].id);
+          localStorage.setItem('raon_tenants', JSON.stringify(allTenants));
+          localStorage.setItem('raon_current_tenant_id', initialTenantId);
           return { success: true };
         } else {
           return { success: false, error: 'Senha incorreta para o administrador geral.' };
@@ -418,30 +848,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 2. Usuário Comum com Acesso Totalmente Liberado (somosraon@gmail.com com 12345678)
       if (cleanEmail === 'somosraon@gmail.com') {
         if (cleanPassword === '12345678') {
-          const commonUserStore: Tenant = {
-            id: 'tenant-somosraon',
-            name: 'Loja Varejou RAON',
-            slug: 'loja-varejou-raon',
-            legalName: 'RAON Moda & Comércio LTDA',
-            documentNumber: '34.567.890/0001-12',
-            email: 'somosraon@gmail.com',
-            phone: '(75) 98864-4742',
-            segment: 'Moda, Calçados & Variedades',
-            status: 'active',
-            logoUrl: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
+          const globalSomos = mergedStores.find(m => m.tenant.id === DEFAULT_SOMOSRAON_TENANT.id);
+          const commonUserStore: Tenant = globalSomos?.tenant || DEFAULT_SOMOSRAON_TENANT;
 
           const commonUserProfile: Profile = {
             id: 'user-somosraon',
             email: 'somosraon@gmail.com',
             fullName: 'Usuário Varejou (RAON)',
-            phone: '(75) 98864-4742',
+            phone: commonUserStore.phone || '(75) 98864-4742',
             isPlatformAdmin: false,
             paymentStatus: 'confirmed',
-            storeName: 'Loja Varejou RAON',
-            createdAt: new Date().toISOString(),
+            storeName: commonUserStore.name,
+            createdAt: commonUserStore.createdAt,
             updatedAt: new Date().toISOString(),
           };
 
@@ -455,9 +873,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             status: 'active',
             userName: commonUserProfile.fullName,
             userEmail: commonUserProfile.email,
-            userPhone: '(75) 98864-4742',
+            userPhone: commonUserStore.phone || '(75) 98864-4742',
             createdAt: new Date().toISOString(),
           };
+
+          upsertStoreInRegistry(commonUserStore, {
+            ownerName: commonUserProfile.fullName,
+            ownerEmail: 'somosraon@gmail.com',
+            ownerPhone: commonUserStore.phone,
+            paymentStatus: 'confirmed',
+          });
 
           setCurrentUser(commonUserProfile);
           setUserTenants([commonUserStore]);
@@ -476,7 +901,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (cleanEmail === 'sandradanila@hotmail.com') {
         if (cleanPassword === '12345678') {
           const userStoresKey = `varejou_user_tenants_${cleanEmail}`;
-          const savedTenants = safeParseJSON<Tenant[]>(localStorage.getItem(userStoresKey), []);
+          const savedTenantsRaw = safeParseJSON<Tenant[]>(localStorage.getItem(userStoresKey), []);
+          const savedTenants = savedTenantsRaw.map(t => {
+            const globalRec = mergedStores.find(m => m.tenant.id === t.id);
+            return globalRec ? globalRec.tenant : t;
+          });
 
           const clientProfile: Profile = {
             id: 'user-sandra-danila',
@@ -530,10 +959,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (matched.password && cleanPassword && matched.password !== cleanPassword) {
           return { success: false, error: 'Senha incorreta.' };
         }
-        const loadedTenants = safeParseJSON<Tenant[]>(
+        const loadedTenantsRaw = safeParseJSON<Tenant[]>(
           localStorage.getItem(`varejou_user_tenants_${cleanEmail}`),
           matched.tenant ? [matched.tenant] : []
         );
+        const loadedTenants = loadedTenantsRaw.map(t => {
+          const globalRec = mergedStores.find(m => m.tenant.id === t.id);
+          return globalRec ? globalRec.tenant : t;
+        });
         setCurrentUser(matched.profile);
         setUserTenants(loadedTenants);
         setCurrentTenantId(loadedTenants[0]?.id || matched.tenant?.id || '');
@@ -660,6 +1093,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       slug: storeName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
       segment: 'Moda & Varejo Comercial',
       phone: storeWhatsApp,
+      email,
+      ownerName: fullName,
+      ownerEmail: email,
       status: isPaymentExempt ? 'active' : 'pending_payment',
       paymentStatus: isPaymentExempt ? 'confirmed' : 'pending',
       accentColor: storeColor,
@@ -689,9 +1125,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password,
       profile: newProfile,
       tenant: newTenant,
+      isBlocked: false,
     });
     localStorage.setItem('varejou_registered_accounts', JSON.stringify(filteredAccounts));
     localStorage.setItem(`varejou_user_tenants_${email}`, JSON.stringify([newTenant]));
+
+    upsertStoreInRegistry(newTenant, {
+      ownerName: fullName,
+      ownerEmail: email,
+      ownerPhone: storeWhatsApp,
+      paymentStatus: isPaymentExempt ? 'confirmed' : 'pending',
+      isBlocked: false,
+    });
 
     setCurrentUser(newProfile);
     setUserTenants([newTenant]);
@@ -782,6 +1227,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .replace(/(^-|-$)+/g, '');
 
     const newTenantId = `tenant-${Date.now()}`;
+    const ownerEmail = currentUser.email.toLowerCase();
+    const isExempt = EXEMPT_FREE_EMAILS.includes(ownerEmail) || currentUser.paymentStatus === 'confirmed';
 
     const newTenant: Tenant = {
       id: newTenantId,
@@ -791,8 +1238,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       documentNumber: data.documentNumber || '',
       phone: data.phone || currentUser.phone || '',
       email: currentUser.email,
+      ownerName: currentUser.fullName,
+      ownerEmail,
       segment: data.segment || 'Varejo Geral',
       status: 'active',
+      paymentStatus: isExempt ? 'confirmed' : 'pending',
       logoUrl: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -800,7 +1250,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const isClientOnly =
       currentUser.accountRole === 'client' ||
-      currentUser.email.toLowerCase() === 'sandradanila@hotmail.com';
+      ownerEmail === 'sandradanila@hotmail.com';
     const assignedRoleCode: RoleCode = isClientOnly ? 'client' : 'owner';
 
     const newMembership: TenantMember = {
@@ -813,27 +1263,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       status: 'active',
       userName: currentUser.fullName,
       userEmail: currentUser.email,
-      userPhone: currentUser.phone || undefined,
+      userPhone: newTenant.phone || undefined,
       avatarUrl: currentUser.avatarUrl || undefined,
       createdAt: new Date().toISOString(),
     };
 
-    const updatedTenantsList = [...userTenants, newTenant];
+    upsertStoreInRegistry(newTenant, {
+      ownerName: currentUser.fullName,
+      ownerEmail,
+      ownerPhone: newTenant.phone,
+      paymentStatus: isExempt ? 'confirmed' : 'pending',
+      isBlocked: false,
+    });
+
+    const userStoresKey = `varejou_user_tenants_${ownerEmail}`;
+    const existingOwnerStores = safeParseJSON<Tenant[]>(localStorage.getItem(userStoresKey), []);
+    const updatedOwnerStores = [...existingOwnerStores, newTenant];
+    localStorage.setItem(userStoresKey, JSON.stringify(updatedOwnerStores));
+
+    const updatedTenantsList = currentUser.isPlatformAdmin
+      ? buildMergedGlobalStores().map(m => m.tenant)
+      : [...userTenants, newTenant];
     setUserTenants(updatedTenantsList);
     setTenantMembers(prev => [...prev, newMembership]);
     setCurrentTenantId(newTenantId);
     localStorage.setItem('raon_tenants', JSON.stringify(updatedTenantsList));
     localStorage.setItem('raon_current_tenant_id', newTenantId);
-    if (currentUser?.email) {
-      localStorage.setItem(`varejou_user_tenants_${currentUser.email.toLowerCase()}`, JSON.stringify(updatedTenantsList));
-    }
 
     return { success: true, tenantId: newTenantId };
   };
 
   const switchTenant = (tenantId: string) => {
-    const exists = userTenants.some(t => t.id === tenantId);
+    const exists = userTenants.some(t => t.id === tenantId) || managedStores.some(m => m.tenant.id === tenantId);
     if (exists || currentUser?.isPlatformAdmin) {
+      if (currentUser?.isPlatformAdmin && !userTenants.some(t => t.id === tenantId)) {
+        const merged = buildMergedGlobalStores();
+        setUserTenants(merged.map(m => m.tenant));
+      }
       setCurrentTenantId(tenantId);
     }
   };
@@ -842,11 +1308,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUserTenants(prev => {
       const updated = prev.map(t => {
         if (t.id === tenantId) {
-          return { ...t, ...updates, updatedAt: new Date().toISOString() };
+          const next = { ...t, ...updates, updatedAt: new Date().toISOString() };
+          upsertStoreInRegistry(next, {
+            ownerName: next.ownerName || currentUser?.fullName || 'Lojista',
+            ownerEmail: next.ownerEmail || currentUser?.email || '',
+            ownerPhone: next.phone,
+            paymentStatus: next.paymentStatus,
+            isBlocked: next.isBlocked,
+          });
+          return next;
         }
         return t;
       });
-      if (currentUser?.email) {
+      if (currentUser?.email && !currentUser.isPlatformAdmin) {
         localStorage.setItem(`varejou_user_tenants_${currentUser.email.toLowerCase()}`, JSON.stringify(updated));
       }
       return updated;
@@ -990,11 +1464,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         currentTenant,
         userTenants,
+        managedStores,
         currentMemberRole,
         tenantMembers: currentTenantMembers,
         tenantSettings,
         isPlatformAdmin,
         hasPaidAccess,
+        isAccessBlocked,
+        blockedReason,
         confirmPayment,
         invitations: invitations.filter(i => i.tenantId === currentTenant?.id),
         login,
@@ -1009,6 +1486,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         inviteMember,
         updateMemberRole,
         removeMember,
+        toggleStoreBlock,
+        refreshManagedStores,
         hasRole,
         setSandboxMode,
       }}

@@ -129,12 +129,15 @@ export const Header: React.FC<HeaderProps> = ({
           {isTenantMenuOpen && (
             <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-0 sm:right-auto sm:top-auto sm:mt-2 sm:w-72 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-top-2">
               <div className="px-3 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Suas Lojas / Empresas ({userTenants.length})
+                {isPlatformAdmin
+                  ? `Todas as Lojas Cadastradas (${userTenants.length})`
+                  : `Suas Lojas / Empresas (${userTenants.length})`}
               </div>
 
               <div className="space-y-1 max-h-56 overflow-y-auto">
                 {userTenants.map(t => {
                   const isSelected = t.id === currentTenant?.id;
+                  const isBlocked = Boolean(t.isBlocked || t.status === 'suspended');
                   return (
                     <button
                       key={t.id}
@@ -149,9 +152,16 @@ export const Header: React.FC<HeaderProps> = ({
                       }`}
                     >
                       <div className="truncate pr-2">
-                        <div className="truncate font-semibold">{t.name}</div>
+                        <div className="truncate font-semibold flex items-center gap-1.5">
+                          <span className="truncate">{t.name}</span>
+                          {isBlocked && (
+                            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-500 text-[9px] font-bold shrink-0">
+                              Bloqueada
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-400 dark:text-slate-400 truncate">
-                          {t.segment}
+                          {t.phone ? `${t.phone} • ${t.segment}` : t.segment}
                         </div>
                       </div>
                       {isSelected && <Check className="w-4 h-4 text-[#345CF3] shrink-0" />}

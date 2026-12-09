@@ -143,12 +143,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   return (
     <>
-      {/* Fixed Bottom Tab Bar (Mobile Only) */}
+      {/* Fixed Top Tab Bar (Mobile Only) */}
       <nav
-        aria-label="Navegação inferior mobile"
-        className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-white/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800/90 shadow-[0_-6px_24px_-8px_rgba(15,23,42,0.18)] pb-[env(safe-area-inset-bottom)]"
+        aria-label="Navegação superior mobile"
+        className="fixed top-14 left-0 right-0 z-20 md:hidden bg-white/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 shadow-xs"
       >
-        <div className="grid grid-cols-5 items-center h-16 px-1">
+        <div className="grid grid-cols-5 items-center h-14 px-1">
           {primaryTabs.map(tab => {
             const Icon = tab.icon;
             const isActive = !isDrawerOpen && tab.matchRoutes.includes(currentRoute);
@@ -158,24 +158,20 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => handleSelectRoute(tab.id)}
-                className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-1 px-1 transition-colors cursor-pointer ${
+                className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 transition-colors cursor-pointer ${
                   isActive
                     ? 'text-app-primary'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {isActive && (
-                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-app-primary" />
-                )}
-
                 <div
-                  className={`w-9 h-7 rounded-xl flex items-center justify-center transition-colors ${
-                    isActive ? 'bg-app-light' : ''
+                  className={`w-8 h-6.5 rounded-lg flex items-center justify-center transition-colors ${
+                    isActive ? 'bg-app-light text-app-primary' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   <Icon
-                    className="w-5 h-5 shrink-0"
-                    strokeWidth={isActive ? 2.4 : 1.9}
+                    className="w-4.5 h-4.5 shrink-0"
+                    strokeWidth={isActive ? 2.4 : 2}
                   />
                 </div>
 
@@ -186,6 +182,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 >
                   {tab.label}
                 </span>
+
+                {isActive && (
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-app-primary" />
+                )}
               </button>
             );
           })}
@@ -197,29 +197,25 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               <button
                 type="button"
                 onClick={() => setIsDrawerOpen(prev => !prev)}
-                className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-1 px-1 transition-colors cursor-pointer ${
+                className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 transition-colors cursor-pointer ${
                   isMenuActive
                     ? 'text-app-primary'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {isMenuActive && (
-                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-app-primary" />
-                )}
-
                 <div
-                  className={`relative w-9 h-7 rounded-xl flex items-center justify-center transition-colors ${
-                    isMenuActive ? 'bg-app-light' : ''
+                  className={`relative w-8 h-6.5 rounded-lg flex items-center justify-center transition-colors ${
+                    isMenuActive ? 'bg-app-light text-app-primary' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   <LayoutGrid
-                    className="w-5 h-5 shrink-0"
-                    strokeWidth={isMenuActive ? 2.4 : 1.9}
+                    className="w-4.5 h-4.5 shrink-0"
+                    strokeWidth={isMenuActive ? 2.4 : 2}
                   />
                   {todayBirthdays.length > 0 && (
                     <span
                       aria-label={`${todayBirthdays.length} aniversariantes hoje`}
-                      className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs"
+                      className="absolute -top-0.5 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs"
                     >
                       {todayBirthdays.length}
                     </span>
@@ -233,6 +229,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 >
                   Menu
                 </span>
+
+                {isMenuActive && (
+                  <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-app-primary" />
+                )}
               </button>
             );
           })()}
