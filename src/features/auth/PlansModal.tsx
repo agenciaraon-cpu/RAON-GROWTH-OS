@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Check, Minus, ArrowRight, Sparkles, Palette } from 'lucide-react';
+import { X, Check, Minus, ArrowRight, Sparkles, Palette, ExternalLink } from 'lucide-react';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import {
   BillingCycle,
@@ -8,6 +8,7 @@ import {
   getCustomStoreWhatsAppUrl,
   getPlanPrice,
   getPlanYearlySavings,
+  SYSTEM_INFO_URL,
   VAREJOU_PLANS,
   VarejouPlanId,
 } from '../../lib/plans';
@@ -169,8 +170,12 @@ export const PlansModal: React.FC<PlansModalProps> = ({
                       }`}
                     >
                       {billingCycle === 'yearly'
-                        ? `Economia de ${formatPlanPriceBRL(savings)} vs. mensal (${formatPlanPriceBRL(altPrice)}/mês)`
-                        : `Ou ${formatPlanPriceBRL(altPrice)}/ano (economize ${formatPlanPriceBRL(savings)})`}
+                        ? savings > 0
+                          ? `Economia de ${formatPlanPriceBRL(savings)} vs. mensal (${formatPlanPriceBRL(altPrice)}/mês)`
+                          : `Ou ${formatPlanPriceBRL(altPrice)}/mês no plano mensal`
+                        : savings > 0
+                        ? `Ou ${formatPlanPriceBRL(altPrice)}/ano (economize ${formatPlanPriceBRL(savings)})`
+                        : `Ou ${formatPlanPriceBRL(altPrice)}/ano`}
                     </p>
                   </div>
 
@@ -276,11 +281,21 @@ export const PlansModal: React.FC<PlansModalProps> = ({
                 <WhatsAppIcon className="w-4 h-4" />
                 <span>WhatsApp {CUSTOM_STORE_WHATSAPP_DISPLAY}</span>
               </a>
+
+              <a
+                href={SYSTEM_INFO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full mt-2.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-amber-500 text-slate-800 dark:text-slate-100 font-bold text-[11px] uppercase tracking-wide transition flex items-center justify-center gap-1.5 text-center"
+              >
+                <span>QUER SABER MAIS SOBRE NOSSO SISTEMA CLIQUE AQUI</span>
+                <ExternalLink className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              </a>
             </div>
           </div>
 
           <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-            Ao escolher o plano Starter ou Essential, você cria sua loja e segue direto para o pagamento. Integração de pagamento via Mercado Pago será ativada na próxima etapa.
+            Ao escolher o plano Starter ou Essential, você cria sua loja e segue direto para o pagamento via Mercado Pago (Pix ou Cartão).
           </p>
         </div>
       </div>

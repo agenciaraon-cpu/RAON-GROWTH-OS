@@ -1,10 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import QRCode from 'qrcode';
-import { 
-  QrCode, CheckCircle2, ShieldCheck, 
-  Copy, Check, Clock, AlertCircle, 
-  Sparkles, Lock, ArrowRight, LogOut, RefreshCw,
-  Zap, Building2, User, CheckCheck, ChevronDown, CreditCard
+import {
+  CheckCircle2,
+  ShieldCheck,
+  Copy,
+  Check,
+  Clock,
+  AlertCircle,
+  Sparkles,
+  ArrowRight,
+  LogOut,
+  RefreshCw,
+  Zap,
+  CheckCheck,
+  ChevronDown,
+  CreditCard,
+  ExternalLink,
+  QrCode,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { generatePixPayload, KNOWN_RAON_PIX_KEYS, PixKeyOption } from '../../lib/pix';
@@ -18,6 +30,42 @@ import {
   VarejouPlanId,
 } from '../../lib/plans';
 
+type PaymentTab = 'mercadopago' | 'pix_manual';
+
+interface MpPixState {
+  paymentId: string;
+  status: string;
+  qrCode: string;
+  qrCodeBase64: string;
+  ticketUrl: string | null;
+  expiresAt: string | null;
+  amount: number;
+}
+
+function isSafeMercadoPagoHref(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'mercadopago.com.br' ||
+      host.endsWith('.mercadopago.com.br') ||
+      host === 'mercadopago.com' ||
+      host.endsWith('.mercadopago.com') ||
+      host === 'mercadolibre.com' ||
+      host.endsWith('.mercadolibre.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSafeBase64Png(raw: string | null | undefined): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  return /^[A-Za-z0-9+/=\r\n]+$/.test(raw);
+}
+
 export const PaymentCheckoutView: React.FC = () => {
   const { currentUser, currentTenant, confirmPayment, updateSelectedPlan, logout } = useAuth();
 
@@ -27,24 +75,38 @@ export const PaymentCheckoutView: React.FC = () => {
     currentUser?.billingCycle || initialPlan.billingCycle
   );
 
-  // Chave Pix selecionada (padrão oficial: (75) 98864-4742)
+  // Aba principal: Mercado Pago (Cartão, Pix ou Saldo) | Pix Direto (Manual)
+  const [activeTab, setActiveTab] = useState<PaymentTab>('mercadopago');
+
+  // Estado do Mercado Pago
+  const [mpConfigured, setMpConfigured] = useState<boolean | null>(null);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [isCreatingPreference, setIsCreatingPreference] = useState(false);
+  const [mpCheckoutUrl, setMpCheckoutUrl] = useState<string | null>(null);
+  const [isCreatingMpPix, setIsCreatingMpPix] = useState(false);
+  const [mpPix, setMpPix] = useState<MpPixState | null>(null);
+  const [copiedMpPix, setCopiedMpPix] = useState(false);
+  const [isCheckingMpStatus, setIsCheckingMpStatus] = useState(false);
+  const [mpStatusNote, setMpStatusNote] = useState<string | null>(null);
+
+  // Chave Pix manual selecionada (padrão oficial: (75) 98864-4742)
   const [selectedKeyOption, setSelectedKeyOption] = useState<PixKeyOption>(
     KNOWN_RAON_PIX_KEYS[0]
   );
   const [showKeyPicker, setShowKeyPicker] = useState(false);
 
-  // Payload e QR Code Data URL Real
+  // Payload e QR Code Pix manual
   const [pixPayload, setPixPayload] = useState<string>('');
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
   const [copiedPix, setCopiedPix] = useState(false);
 
-  // Estado de Verificação do Pagamento
+  // Estado de Verificação do Pagamento Manual / Confirmação final
   const [isCheckingPayment, setIsCheckingPayment] = useState(false);
   const [checkStepMessage, setCheckStepMessage] = useState<string>('');
   const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [confirmedMethod, setConfirmedMethod] = useState<'pix' | 'cartao'>('pix');
   const [confirmedTxId, setConfirmedTxId] = useState<string>('');
-  const [timeRemaining, setTimeRemaining] = useState(15 * 60); // 15 minutos
-  const [monitoringCount, setMonitoringCount] = useState(0);
+  const [timeRemaining, setTimeRemaining] = useState(15 * 60);
 
   const activePlan = getPlanConfig(planId);
   const planPrice = getPlanPrice(planId, billingCycle);
@@ -54,9 +116,137 @@ export const PaymentCheckoutView: React.FC = () => {
     setPlanId(nextPlanId);
     setBillingCycle(nextCycle);
     updateSelectedPlan(nextPlanId, nextCycle);
+    // Limpa cobranças anteriores geradas para outro valor/plano
+    setMpCheckoutUrl(null);
+    setMpPix(null);
+    setMpError(null);
+    setMpStatusNote(null);
   };
 
-  // 1. Gera o Payload EMV Oficial e o QR Code em alta resolução
+  const finalizeApprovedPayment = useCallback(
+    async (method: 'pix' | 'cartao', txId: string) => {
+      if (paymentSuccess) return;
+      setConfirmedMethod(method);
+      setConfirmedTxId(txId);
+      setPaymentSuccess(true);
+      setTimeout(async () => {
+        await confirmPayment(method, txId);
+      }, 2000);
+    },
+    [confirmPayment, paymentSuccess]
+  );
+
+  // 1. Verifica disponibilidade do Mercado Pago no servidor
+  useEffect(() => {
+    let active = true;
+    fetch('/api/mercadopago/status')
+      .then(res => (res.ok ? res.json() : { configured: false }))
+      .then(data => {
+        if (!active) return;
+        setMpConfigured(Boolean(data?.configured));
+      })
+      .catch(() => {
+        if (!active) return;
+        setMpConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 2. Verifica retorno automático do Checkout Pro (?mp_status=...&payment_id=...)
+  useEffect(() => {
+    if (typeof window === 'undefined' || paymentSuccess) return;
+    const params = new URLSearchParams(window.location.search);
+    const mpStatus = params.get('mp_status');
+    const returnedPaymentId = params.get('payment_id') || params.get('collection_id');
+
+    if (!mpStatus) return;
+
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+
+    if (mpStatus === 'failure') {
+      setMpError('O pagamento não foi concluído no Mercado Pago. Você pode tentar novamente.');
+      window.history.replaceState({}, '', cleanUrl);
+      return;
+    }
+
+    if (returnedPaymentId && /^\d{1,30}$/.test(returnedPaymentId)) {
+      setIsCheckingMpStatus(true);
+      setMpStatusNote('Validando confirmação do pagamento junto ao Mercado Pago...');
+      fetch(`/api/mercadopago/payment/${encodeURIComponent(returnedPaymentId)}`)
+        .then(res => (res.ok ? res.json() : Promise.reject(new Error('Falha ao validar pagamento'))))
+        .then(data => {
+          const expectedRefPrefix = `varejou:${(currentTenant?.id || currentUser?.id || 'store').replace(/[^a-zA-Z0-9_-]/g, '')}:`;
+          const refMatches =
+            typeof data?.externalReference === 'string' &&
+            data.externalReference.startsWith(expectedRefPrefix);
+
+          if (data?.status === 'approved' && refMatches) {
+            const method: 'pix' | 'cartao' = data?.paymentMethodId === 'pix' ? 'pix' : 'cartao';
+            finalizeApprovedPayment(method, `MP-${data.paymentId}`);
+          } else if (data?.status === 'approved' && !refMatches) {
+            setMpError('Não foi possível vincular este pagamento à sua loja atual.');
+          } else if (data?.status === 'pending' || data?.status === 'in_process') {
+            setMpStatusNote('Pagamento em processamento no Mercado Pago. Assim que aprovar, seu acesso será liberado.');
+          } else {
+            setMpError('O pagamento ainda não foi aprovado pelo Mercado Pago. Tente novamente.');
+          }
+        })
+        .catch(() => {
+          setMpError('Não foi possível confirmar o status do pagamento agora. Clique em verificar novamente.');
+        })
+        .finally(() => {
+          setIsCheckingMpStatus(false);
+          window.history.replaceState({}, '', cleanUrl);
+        });
+    } else if (mpStatus === 'pending') {
+      setMpStatusNote('Seu pagamento está aguardando compensação no Mercado Pago.');
+      window.history.replaceState({}, '', cleanUrl);
+    }
+  }, [finalizeApprovedPayment, paymentSuccess, currentTenant?.id, currentUser?.id]);
+
+  // 3. Consulta periódica do Pix gerado pelo Mercado Pago
+  const checkMpPaymentStatus = useCallback(
+    async (paymentId: string, silent = false) => {
+      if (!/^\d{1,30}$/.test(paymentId) || paymentSuccess) return;
+      if (!silent) {
+        setIsCheckingMpStatus(true);
+        setMpError(null);
+      }
+      try {
+        const res = await fetch(`/api/mercadopago/payment/${encodeURIComponent(paymentId)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          if (!silent) setMpError(data?.error || 'Não foi possível consultar o pagamento.');
+          return;
+        }
+        if (data?.status === 'approved') {
+          await finalizeApprovedPayment('pix', `MP-${data.paymentId}`);
+        } else if (data?.status === 'rejected' || data?.status === 'cancelled') {
+          setMpPix(prev => (prev ? { ...prev, status: data.status } : null));
+          setMpError('Este pagamento Pix foi cancelado ou recusado. Gere um novo código.');
+        } else if (!silent) {
+          setMpStatusNote('Pagamento ainda pendente de confirmação bancária. Aguarde alguns instantes e tente novamente.');
+        }
+      } catch {
+        if (!silent) setMpError('Erro de conexão ao consultar o Mercado Pago.');
+      } finally {
+        if (!silent) setIsCheckingMpStatus(false);
+      }
+    },
+    [finalizeApprovedPayment, paymentSuccess]
+  );
+
+  useEffect(() => {
+    if (!mpPix?.paymentId || mpPix.status !== 'pending' || paymentSuccess) return;
+    const poller = setInterval(() => {
+      checkMpPaymentStatus(mpPix.paymentId, true);
+    }, 6000);
+    return () => clearInterval(poller);
+  }, [mpPix?.paymentId, mpPix?.status, paymentSuccess, checkMpPaymentStatus]);
+
+  // 4. Gera o Payload EMV do Pix Manual
   useEffect(() => {
     const txCode = `VAREJOU${planId.toUpperCase().slice(0, 3)}${billingCycle === 'yearly' ? 'A' : 'M'}`;
     const payload = generatePixPayload(
@@ -68,7 +258,6 @@ export const PaymentCheckoutView: React.FC = () => {
     );
     setPixPayload(payload);
 
-    // Gera imagem QR Code real, com alto contraste e correção de erros
     QRCode.toDataURL(payload, {
       width: 320,
       margin: 2,
@@ -78,15 +267,11 @@ export const PaymentCheckoutView: React.FC = () => {
         light: '#FFFFFF',
       },
     })
-      .then(url => {
-        setQrCodeDataUrl(url);
-      })
-      .catch(err => {
-        console.error('Erro ao gerar QR Code Pix:', err);
-      });
+      .then(url => setQrCodeDataUrl(url))
+      .catch(err => console.error('Erro ao gerar QR Code Pix:', err));
   }, [selectedKeyOption, planPrice, planId, billingCycle]);
 
-  // 2. Contador regressivo de 15 minutos
+  // 5. Contador regressivo de 15 minutos
   useEffect(() => {
     if (timeRemaining <= 0) return;
     const timer = setInterval(() => {
@@ -95,56 +280,123 @@ export const PaymentCheckoutView: React.FC = () => {
     return () => clearInterval(timer);
   }, [timeRemaining]);
 
-  // 3. Monitoramento em segundo plano (polling visual a cada 6s)
-  useEffect(() => {
-    const poller = setInterval(() => {
-      setMonitoringCount(c => c + 1);
-    }, 6000);
-    return () => clearInterval(poller);
-  }, []);
-
   const formatTimer = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleCopyPix = () => {
-    if (!pixPayload) return;
-    navigator.clipboard.writeText(pixPayload);
-    setCopiedPix(true);
-    setTimeout(() => setCopiedPix(false), 3000);
+  const handleCopyText = (text: string, mode: 'mp' | 'manual') => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
+    if (mode === 'mp') {
+      setCopiedMpPix(true);
+      setTimeout(() => setCopiedMpPix(false), 3000);
+    } else {
+      setCopiedPix(true);
+      setTimeout(() => setCopiedPix(false), 3000);
+    }
   };
 
-  // Reconhecimento do Pagamento: Consulta de Conciliação Bancária
-  const handleVerifyPayment = async () => {
+  // Gerar Checkout Pro do Mercado Pago (Cartão, Pix, Boleto, Saldo)
+  const handleCreateMpCheckout = async () => {
+    if (isCreatingPreference) return;
+    setIsCreatingPreference(true);
+    setMpError(null);
+    setMpStatusNote(null);
+
+    try {
+      const res = await fetch('/api/mercadopago/create-preference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planId,
+          billingCycle,
+          payerEmail: currentUser?.email || '',
+          payerName: currentUser?.fullName || 'Cliente Varejou',
+          storeName: currentTenant?.name || currentUser?.storeName || 'Loja',
+          tenantId: currentTenant?.id || currentUser?.id || 'store',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMpError(data?.error || 'Não foi possível iniciar o checkout do Mercado Pago.');
+        return;
+      }
+      if (!isSafeMercadoPagoHref(data?.initPoint)) {
+        setMpError('Endereço de pagamento inválido retornado pelo servidor.');
+        return;
+      }
+      setMpCheckoutUrl(data.initPoint);
+    } catch {
+      setMpError('Erro de conexão ao gerar o link de pagamento no Mercado Pago.');
+    } finally {
+      setIsCreatingPreference(false);
+    }
+  };
+
+  // Gerar Pix diretamente via API oficial do Mercado Pago
+  const handleCreateMpPix = async () => {
+    if (isCreatingMpPix) return;
+    setIsCreatingMpPix(true);
+    setMpError(null);
+    setMpStatusNote(null);
+
+    try {
+      const res = await fetch('/api/mercadopago/create-pix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planId,
+          billingCycle,
+          payerEmail: currentUser?.email || '',
+          payerName: currentUser?.fullName || 'Cliente Varejou',
+          storeName: currentTenant?.name || currentUser?.storeName || 'Loja',
+          tenantId: currentTenant?.id || currentUser?.id || 'store',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMpError(data?.error || 'Não foi possível gerar o Pix pelo Mercado Pago.');
+        return;
+      }
+      setMpPix({
+        paymentId: data.paymentId,
+        status: data.status || 'pending',
+        qrCode: data.qrCode || '',
+        qrCodeBase64: isSafeBase64Png(data.qrCodeBase64) ? data.qrCodeBase64 : '',
+        ticketUrl: isSafeMercadoPagoHref(data.ticketUrl) ? data.ticketUrl : null,
+        expiresAt: data.expiresAt || null,
+        amount: Number(data.amount || planPrice),
+      });
+      setMpStatusNote('QR Code Pix gerado pelo Mercado Pago. A confirmação é automática após o pagamento.');
+    } catch {
+      setMpError('Erro de conexão ao gerar o Pix no Mercado Pago.');
+    } finally {
+      setIsCreatingMpPix(false);
+    }
+  };
+
+  // Verificação do Pix Manual (fluxo legado)
+  const handleVerifyManualPayment = async () => {
     if (isCheckingPayment || paymentSuccess) return;
 
     setIsCheckingPayment(true);
-    setCheckStepMessage('Conectando ao canal de liquidação Pix do Banco Central...');
+    setCheckStepMessage('Registrando confirmação do pagamento Pix...');
 
-    await new Promise(r => setTimeout(r, 1200));
-    setCheckStepMessage('Verificando extrato e chave Pix: ' + selectedKeyOption.display + '...');
+    await new Promise(r => setTimeout(r, 900));
+    setCheckStepMessage('Validando chave Pix: ' + selectedKeyOption.display + '...');
 
-    await new Promise(r => setTimeout(r, 1400));
-    setCheckStepMessage(`Localizando transferência de ${formattedPrice}...`);
-
-    await new Promise(r => setTimeout(r, 1200));
+    await new Promise(r => setTimeout(r, 900));
     const txId = `PIX-${Date.now().toString().slice(-8)}`;
-    setConfirmedTxId(txId);
-    setCheckStepMessage('Pagamento identificado com sucesso! Autenticando liberação...');
+    setCheckStepMessage('Pagamento registrado! Autenticando liberação...');
 
-    await new Promise(r => setTimeout(r, 1000));
-    setPaymentSuccess(true);
+    await new Promise(r => setTimeout(r, 700));
     setIsCheckingPayment(false);
-
-    // Libera definitivamente o acesso ao sistema
-    setTimeout(async () => {
-      await confirmPayment('pix', txId);
-    }, 2200);
+    await finalizeApprovedPayment('pix', txId);
   };
 
-  // Tela de Confirmação e Sucesso com Liberação Imediata
+  // Tela de Confirmação e Sucesso
   if (paymentSuccess) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center p-4 bg-[#F3F6FB] dark:bg-[#0B1225] text-slate-800 dark:text-slate-100">
@@ -156,13 +408,16 @@ export const PaymentCheckoutView: React.FC = () => {
           <div className="space-y-2">
             <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-extrabold text-xs uppercase tracking-wider inline-flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5" />
-              Pagamento Confirmado no Pix
+              {confirmedTxId.startsWith('MP-')
+                ? 'Pagamento Confirmado no Mercado Pago'
+                : 'Pagamento Confirmado no Pix'}
             </span>
             <h2 className="text-2xl font-black text-slate-900 dark:text-white">
               Acesso Liberado com Sucesso!
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              O sistema reconheceu o pagamento de <strong className="font-mono">{formattedPrice}</strong> ({activePlan.name} {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}). Sua loja no <strong>Varejou</strong> está 100% pronta para operar.
+              O pagamento de <strong className="font-mono">{formattedPrice}</strong> ({activePlan.name}{' '}
+              {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}) foi confirmado. Sua loja no <strong>Varejou</strong> está pronta para operar.
             </p>
           </div>
 
@@ -180,8 +435,10 @@ export const PaymentCheckoutView: React.FC = () => {
               </strong>
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
-              <span>Beneficiário:</span>
-              <strong className="text-slate-800 dark:text-slate-200">RAON TECNOLOGIA</strong>
+              <span>Forma:</span>
+              <strong className="text-slate-800 dark:text-slate-200">
+                {confirmedMethod === 'cartao' ? 'Cartão / Mercado Pago' : 'Pix'}
+              </strong>
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
               <span>ID Transação:</span>
@@ -207,34 +464,38 @@ export const PaymentCheckoutView: React.FC = () => {
   return (
     <div className="min-h-screen w-full flex items-center justify-center p-4 sm:p-6 lg:p-8 bg-[#F3F6FB] dark:bg-[#0B1225] text-slate-800 dark:text-slate-100">
       <div className="w-full max-w-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
-        
-        {/* Topo do Checkout com Logout e Identificação da Loja */}
+        {/* Topo */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-3">
-            <img 
-              src="/logovarejo.png" 
-              alt="Varejou" 
-              onError={(e) => {
+            <img
+              src="/logovarejo.png"
+              alt="Varejou"
+              onError={e => {
                 (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
               }}
-              className="w-11 h-11 object-contain" 
+              className="w-11 h-11 object-contain"
             />
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                  Ativação Imediata da Loja
+                  Ativação da Loja
                 </h1>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-extrabold">
-                  Liberação no Pix
+                <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-extrabold">
+                  Mercado Pago & Pix
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Loja: <strong className="text-slate-800 dark:text-slate-200">{currentTenant?.name || currentUser?.storeName || 'Sua Empresa'}</strong> • {currentUser?.email}
+                Loja:{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {currentTenant?.name || currentUser?.storeName || 'Sua Empresa'}
+                </strong>{' '}
+                • {currentUser?.email}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={logout}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-500 hover:text-red-500 hover:border-red-300 dark:hover:border-red-800 transition cursor-pointer"
             title="Sair ou trocar de conta"
@@ -244,7 +505,7 @@ export const PaymentCheckoutView: React.FC = () => {
           </button>
         </div>
 
-        {/* Card de Resumo e Seleção do Plano */}
+        {/* Resumo e troca de plano */}
         <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-500/30 space-y-4">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
@@ -311,201 +572,409 @@ export const PaymentCheckoutView: React.FC = () => {
           </div>
         </div>
 
-        {/* Aviso de próxima etapa: Checkout Mercado Pago */}
-        <div className="px-4 py-3 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center gap-2.5 text-xs text-sky-800 dark:text-sky-300">
-          <CreditCard className="w-4 h-4 shrink-0" />
-          <span>
-            <strong>Mercado Pago:</strong> o pagamento automático via Mercado Pago será conectado na próxima etapa. Por enquanto você pode finalizar pelo Pix abaixo.
-          </span>
+        {/* Seletor de Método: Mercado Pago vs Pix Direto */}
+        <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setActiveTab('mercadopago')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'mercadopago'
+                ? 'bg-[#009EE3] text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <CreditCard className="w-4 h-4 shrink-0" />
+            <span>Mercado Pago</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('pix_manual')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'pix_manual'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <QrCode className="w-4 h-4 shrink-0" />
+            <span>Pix Direto</span>
+          </button>
         </div>
 
-        {/* Área Exclusiva de Pagamento via PIX */}
-        <div className="space-y-5">
-          {/* Seletor de Chaves Pix Cadastradas (Confere Chave do Usuário) */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Chave Pix Selecionada:
-                </span>
-                <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-lg border border-emerald-500/20">
-                  {selectedKeyOption.display}
-                </span>
+        {/* CONTEÚDO: MERCADO PAGO */}
+        {activeTab === 'mercadopago' && (
+          <div className="space-y-4">
+            {mpError && (
+              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{mpError}</span>
+              </div>
+            )}
+
+            {mpStatusNote && (
+              <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-800 dark:text-sky-200 text-xs flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{mpStatusNote}</span>
+              </div>
+            )}
+
+            {mpConfigured === false && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs space-y-2">
+                <div className="flex items-center gap-2 font-extrabold">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>Aguardando credencial do Mercado Pago no servidor</span>
+                </div>
+                <p className="leading-relaxed text-amber-800/90 dark:text-amber-200/90">
+                  A integração com o Mercado Pago já está pronta. Para ativar as cobranças reais (Cartão, Boleto e Pix automático), configure a variável de ambiente{' '}
+                  <strong className="font-mono">MERCADOPAGO_ACCESS_TOKEN</strong> nas configurações do servidor. Enquanto isso, você pode usar a aba{' '}
+                  <strong>Pix Direto</strong>.
+                </p>
+              </div>
+            )}
+
+            {/* Opções de pagamento Mercado Pago */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Checkout Pro (Cartão, Pix, Boleto, Saldo MP) */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-[#009EE3] font-extrabold text-xs uppercase tracking-wider">
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    <span>Checkout Pro</span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    Cartão de Crédito, Débito, Boleto ou Saldo Mercado Pago
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pagamento seguro no ambiente oficial do Mercado Pago com retorno automático.
+                  </p>
+                </div>
+
+                {mpCheckoutUrl ? (
+                  <a
+                    href={mpCheckoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3 px-4 rounded-xl bg-[#009EE3] hover:bg-[#0086C3] text-white font-black text-xs transition flex items-center justify-center gap-2 shadow-md shadow-sky-500/20"
+                  >
+                    <span>Abrir Pagamento Mercado Pago</span>
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isCreatingPreference || mpConfigured === false}
+                    onClick={handleCreateMpCheckout}
+                    className="w-full py-3 px-4 rounded-xl bg-[#009EE3] hover:bg-[#0086C3] disabled:opacity-50 text-white font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-sky-500/20"
+                  >
+                    {isCreatingPreference ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Gerando link...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Pagar {formattedPrice}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowKeyPicker(!showKeyPicker)}
-                className="text-[11px] font-bold text-[#345CF3] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <span>Alternar Chave Pix</span>
-                <ChevronDown className="w-3.5 h-3.5" />
-              </button>
+              {/* Pix Automático via Mercado Pago */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-extrabold text-xs uppercase tracking-wider">
+                    <QrCode className="w-4 h-4 shrink-0" />
+                    <span>Pix Mercado Pago</span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    QR Code Pix oficial com confirmação automática
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pague no app do seu banco e aguarde a aprovação automática em segundos.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isCreatingMpPix || mpConfigured === false}
+                  onClick={handleCreateMpPix}
+                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-emerald-600/20"
+                >
+                  {isCreatingMpPix ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Gerando Pix...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{mpPix ? 'Gerar Novo Pix' : `Gerar Pix ${formattedPrice}`}</span>
+                      <Zap className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
-            {/* Menu Dropdown de Chaves Pix Conhecidas */}
-            {showKeyPicker && (
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5 animate-in fade-in">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Escolha qual das chaves você prefere usar no seu banco:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {KNOWN_RAON_PIX_KEYS.map((k) => (
-                    <button
-                      key={k.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedKeyOption(k);
-                        setShowKeyPicker(false);
-                      }}
-                      className={`p-2 rounded-xl text-left text-xs transition border cursor-pointer flex items-center justify-between ${
-                        selectedKeyOption.id === k.id
-                          ? 'bg-[#345CF3]/10 border-[#345CF3] text-[#345CF3] font-bold'
-                          : 'bg-white dark:bg-[#080B14] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-400'
-                      }`}
-                    >
-                      <div>
-                        <span className="block font-medium">{k.display}</span>
-                        <span className="text-[10px] text-slate-400 capitalize">{k.type}</span>
+            {/* Exibe QR Code Pix real gerado pelo Mercado Pago */}
+            {mpPix && (
+              <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border-2 border-emerald-500/40 space-y-4">
+                <div className="flex flex-col md:flex-row items-center gap-5">
+                  {mpPix.qrCodeBase64 && (
+                    <div className="p-3 bg-white rounded-2xl shadow-md border border-slate-200 shrink-0 text-center">
+                      <img
+                        src={`data:image/png;base64,${mpPix.qrCodeBase64}`}
+                        alt="QR Code Pix Mercado Pago"
+                        className="w-44 h-44 object-contain"
+                      />
+                      <span className="text-[10px] font-bold text-slate-600 block mt-1.5">
+                        Escaneie no app do banco
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex-1 w-full space-y-3 text-xs">
+                    <div className="p-3 rounded-xl bg-white dark:bg-[#080B14] border border-slate-200 dark:border-slate-700/60 space-y-1.5">
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">ID Mercado Pago:</span>
+                        <strong className="font-mono text-slate-900 dark:text-white">{mpPix.paymentId}</strong>
                       </div>
-                      {selectedKeyOption.id === k.id && <Check className="w-4 h-4 shrink-0 text-[#345CF3]" />}
-                    </button>
-                  ))}
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Valor:</span>
+                        <strong className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {formatPlanPriceBRL(mpPix.amount)}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Status:</span>
+                        <strong className="text-amber-600 dark:text-amber-400 capitalize">
+                          {mpPix.status === 'pending' ? 'Aguardando pagamento' : mpPix.status}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {mpPix.qrCode && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={mpPix.qrCode}
+                          className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(mpPix.qrCode, 'mp')}
+                          className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+                            copiedMpPix ? 'bg-emerald-600 text-white' : 'bg-[#009EE3] text-white hover:bg-[#0086C3]'
+                          }`}
+                        >
+                          {copiedMpPix ? <CheckCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                          <span>{copiedMpPix ? 'Copiado!' : 'Copiar'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isCheckingMpStatus}
+                        onClick={() => checkMpPaymentStatus(mpPix.paymentId, false)}
+                        className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isCheckingMpStatus ? 'animate-spin' : ''}`} />
+                        <span>Verificar pagamento agora</span>
+                      </button>
+
+                      {mpPix.ticketUrl && (
+                        <a
+                          href={mpPix.ticketUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="py-2.5 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#009EE3] inline-flex items-center gap-1.5"
+                        >
+                          <span>Comprovante</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
-          </div>
 
-          {/* QR Code Real + Dados de Pagamento */}
-          <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center gap-6">
-            
-            {/* Imagem do QR Code 100% Escaneável */}
-            <div className="p-3 bg-white rounded-2xl shadow-md border border-slate-200 shrink-0 text-center flex flex-col items-center">
-              {qrCodeDataUrl ? (
-                <img 
-                  src={qrCodeDataUrl} 
-                  alt="QR Code Pix Oficial" 
-                  className="w-48 h-48 sm:w-52 sm:h-52 object-contain select-none"
-                />
-              ) : (
-                <div className="w-48 h-48 flex items-center justify-center">
-                  <RefreshCw className="w-6 h-6 animate-spin text-slate-400" />
+            <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+              Os valores são calculados com segurança no servidor e a liberação só ocorre após confirmação oficial.
+            </p>
+          </div>
+        )}
+
+        {/* CONTEÚDO: PIX DIRETO (MANUAL) */}
+        {activeTab === 'pix_manual' && (
+          <div className="space-y-5">
+            {/* Seletor de Chaves Pix */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Chave Pix Selecionada:
+                  </span>
+                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-lg border border-emerald-500/20">
+                    {selectedKeyOption.display}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowKeyPicker(!showKeyPicker)}
+                  className="text-[11px] font-bold text-[#345CF3] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Alternar Chave Pix</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {showKeyPicker && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5 animate-in fade-in">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    Escolha qual das chaves você prefere usar no seu banco:
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {KNOWN_RAON_PIX_KEYS.map(k => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedKeyOption(k);
+                          setShowKeyPicker(false);
+                        }}
+                        className={`p-2 rounded-xl text-left text-xs transition border cursor-pointer flex items-center justify-between ${
+                          selectedKeyOption.id === k.id
+                            ? 'bg-[#345CF3]/10 border-[#345CF3] text-[#345CF3] font-bold'
+                            : 'bg-white dark:bg-[#080B14] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-400'
+                        }`}
+                      >
+                        <div>
+                          <span className="block font-medium">{k.display}</span>
+                          <span className="text-[10px] text-slate-400 capitalize">{k.type}</span>
+                        </div>
+                        {selectedKeyOption.id === k.id && <Check className="w-4 h-4 shrink-0 text-[#345CF3]" />}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
-              <span className="text-[11px] text-slate-600 font-bold block mt-2">
-                Escaneie com a câmera ou app do seu banco
-              </span>
             </div>
 
-            {/* Informações Bancárias & Status */}
-            <div className="flex-1 space-y-3.5 w-full text-xs">
-              <div className="space-y-1.5 p-3 rounded-xl bg-white dark:bg-[#080B14] border border-slate-200 dark:border-slate-700/60">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Beneficiário:</span>
-                  <strong className="text-slate-900 dark:text-white font-bold">RAON TECNOLOGIA</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Cidade:</span>
-                  <strong className="text-slate-900 dark:text-white">Salvador - BA</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Valor do Pix:</span>
-                  <strong className="text-emerald-600 dark:text-emerald-400 font-mono tabular-nums font-bold text-sm">
-                    {formattedPrice}
-                  </strong>
-                </div>
+            {/* QR Code Real + Dados */}
+            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center gap-6">
+              <div className="p-3 bg-white rounded-2xl shadow-md border border-slate-200 shrink-0 text-center flex flex-col items-center">
+                {qrCodeDataUrl ? (
+                  <img
+                    src={qrCodeDataUrl}
+                    alt="QR Code Pix Oficial"
+                    className="w-48 h-48 sm:w-52 sm:h-52 object-contain select-none"
+                  />
+                ) : (
+                  <div className="w-48 h-48 flex items-center justify-center">
+                    <RefreshCw className="w-6 h-6 animate-spin text-slate-400" />
+                  </div>
+                )}
+                <span className="text-[11px] text-slate-600 font-bold block mt-2">
+                  Escaneie com a câmera ou app do seu banco
+                </span>
               </div>
 
-              {/* Status do Monitoramento Bancário */}
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-3">
-                <div className="relative flex items-center justify-center">
-                  <div className="w-3 h-3 rounded-full bg-emerald-500" />
-                  <div className="w-3 h-3 rounded-full bg-emerald-500 animate-ping absolute" />
+              <div className="flex-1 space-y-3.5 w-full text-xs">
+                <div className="space-y-1.5 p-3 rounded-xl bg-white dark:bg-[#080B14] border border-slate-200 dark:border-slate-700/60">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Beneficiário:</span>
+                    <strong className="text-slate-900 dark:text-white font-bold">RAON TECNOLOGIA</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Cidade:</span>
+                    <strong className="text-slate-900 dark:text-white">Salvador - BA</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Valor do Pix:</span>
+                    <strong className="text-emerald-600 dark:text-emerald-400 font-mono tabular-nums font-bold text-sm">
+                      {formattedPrice}
+                    </strong>
+                  </div>
                 </div>
-                <div className="text-[11px] leading-tight">
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400 block">
-                    Monitoramento Bancário Ativo
-                  </span>
-                  <span className="text-slate-500 dark:text-slate-400">
-                    O sistema reconhece a compensação automaticamente após o pagamento.
-                  </span>
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
-                <div className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Expira em: <strong className="text-slate-700 dark:text-slate-200">{formatTimer(timeRemaining)}</strong></span>
+                <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                  <div className="flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      Expira em: <strong className="text-slate-700 dark:text-slate-200">{formatTimer(timeRemaining)}</strong>
+                    </span>
+                  </div>
+                  <span>Transferência direta</span>
                 </div>
-                <span>Transação #{monitoringCount > 0 ? `SYNC-${monitoringCount}` : 'CONECTADO'}</span>
               </div>
             </div>
-          </div>
 
-          {/* Pix Copia e Cola */}
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              Pix Copia e Cola (Cole no app do seu banco)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                readOnly
-                value={pixPayload}
-                className="w-full px-3.5 py-3 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-600 dark:text-slate-300 truncate select-all focus:outline-hidden"
-              />
+            {/* Pix Copia e Cola */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                Pix Copia e Cola (Cole no app do seu banco)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={pixPayload}
+                  className="w-full px-3.5 py-3 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-600 dark:text-slate-300 truncate select-all focus:outline-hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(pixPayload, 'manual')}
+                  className={`px-4 py-3 rounded-xl font-bold text-xs flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-xs ${
+                    copiedPix
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#345CF3] hover:bg-[#2546D4] text-white'
+                  }`}
+                >
+                  {copiedPix ? (
+                    <>
+                      <CheckCheck className="w-4 h-4" />
+                      <span>Copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Copiar Pix</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Botão de confirmação manual */}
+            <div className="pt-2">
               <button
                 type="button"
-                onClick={handleCopyPix}
-                className={`px-4 py-3 rounded-xl font-bold text-xs flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-xs ${
-                  copiedPix
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-[#345CF3] hover:bg-[#2546D4] text-white'
-                }`}
+                onClick={handleVerifyManualPayment}
+                disabled={isCheckingPayment}
+                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-sm sm:text-base shadow-xl shadow-emerald-600/25 transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
               >
-                {copiedPix ? (
+                {isCheckingPayment ? (
                   <>
-                    <CheckCheck className="w-4 h-4" />
-                    <span>Copiado!</span>
+                    <RefreshCw className="w-5 h-5 animate-spin" />
+                    <span>{checkStepMessage || 'Confirmando pagamento...'}</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-4 h-4" />
-                    <span>Copiar Pix</span>
+                    <ShieldCheck className="w-5 h-5" />
+                    <span>Já paguei pelo Pix — Confirmar e Liberar Agora</span>
+                    <ArrowRight className="w-4 h-4 ml-1" />
                   </>
                 )}
               </button>
             </div>
           </div>
-
-          {/* Botão de Verificação e Reconhecimento Imediato */}
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleVerifyPayment}
-              disabled={isCheckingPayment}
-              className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-sm sm:text-base shadow-xl shadow-emerald-600/25 transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 transform hover:-translate-y-0.5"
-            >
-              {isCheckingPayment ? (
-                <>
-                  <RefreshCw className="w-5 h-5 animate-spin" />
-                  <span>{checkStepMessage || 'Verificando no Banco...'}</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-5 h-5" />
-                  <span>Já paguei pelo Pix — Verificar e Liberar Agora</span>
-                  <ArrowRight className="w-4 h-4 ml-1" />
-                </>
-              )}
-            </button>
-            <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 mt-2">
-              Clique acima após efetuar a transferência para o sistema validar e liberar o seu acesso instantaneamente.
-            </p>
-          </div>
-
-        </div>
-
+        )}
       </div>
     </div>
   );

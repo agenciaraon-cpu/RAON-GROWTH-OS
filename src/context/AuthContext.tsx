@@ -763,7 +763,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const selectedPlanId: VarejouPlanId = currentUser?.planId || loadSelectedPlan().planId;
       const selectedCycle: BillingCycle = currentUser?.billingCycle || loadSelectedPlan().billingCycle;
       const cycleDays = selectedCycle === 'yearly' ? 365 : 30;
-      const paidAmount = currentUser?.planPrice ?? getPlanPrice(selectedPlanId, selectedCycle);
+      const paidAmount = getPlanPrice(selectedPlanId, selectedCycle);
       const planLabel = getPlanDisplayName(selectedPlanId, selectedCycle);
       const nextDueDate = computeNextDueDate(undefined, cycleDays);
 

@@ -19,6 +19,7 @@ export interface VarejouPlanConfig {
 export const SELECTED_PLAN_STORAGE_KEY = 'varejou_selected_plan';
 export const CUSTOM_STORE_WHATSAPP_NUMBER = '5575988644742';
 export const CUSTOM_STORE_WHATSAPP_DISPLAY = '(75) 98864-4742';
+export const SYSTEM_INFO_URL = 'https://varejouapp.netlify.app/';
 
 export interface SelectedPlanState {
   planId: VarejouPlanId;
@@ -30,7 +31,7 @@ export const VAREJOU_PLANS: VarejouPlanConfig[] = [
     id: 'starter',
     name: 'Starter',
     tagline: 'Para organizar o caixa, estoque e clientes da sua loja.',
-    monthlyPrice: 29.9,
+    monthlyPrice: 1.9,
     yearlyPrice: 290,
     features: [
       { label: 'PDV / Frente de Caixa completo', included: true },

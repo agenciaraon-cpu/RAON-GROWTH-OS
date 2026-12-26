@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Lock, Mail, Eye, EyeOff, ArrowRight, 
-  Sparkles, Palette
+  Sparkles, Palette, ExternalLink
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
@@ -10,6 +10,7 @@ import {
   BillingCycle,
   CUSTOM_STORE_WHATSAPP_DISPLAY,
   getCustomStoreWhatsAppUrl,
+  SYSTEM_INFO_URL,
   VarejouPlanId,
 } from '../../lib/plans';
 
@@ -130,7 +131,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="p-3 rounded-xl bg-white/5 border border-white/10">
                 <p className="text-xs font-extrabold text-white">Starter</p>
                 <p className="text-sm font-black font-mono tabular-nums text-amber-300 mt-0.5">
-                  R$ 29,90<span className="text-[10px] font-normal text-slate-300">/mês</span>
+                  R$ 1,90<span className="text-[10px] font-normal text-slate-300">/mês</span>
                 </p>
                 <p className="text-[10px] text-slate-300 mt-0.5 font-mono tabular-nums">
                   ou R$ 290/ano
@@ -190,6 +191,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <WhatsAppIcon className="w-3.5 h-3.5" />
               <span className="font-mono">{CUSTOM_STORE_WHATSAPP_DISPLAY}</span>
             </span>
+          </a>
+
+          {/* Botão: Quer saber mais sobre nosso sistema */}
+          <a
+            href={SYSTEM_INFO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-3.5 px-5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/25 hover:border-amber-400/60 text-white font-extrabold text-xs sm:text-sm tracking-wide uppercase transition flex items-center justify-center gap-2 shadow-lg"
+          >
+            <span>QUER SABER MAIS SOBRE NOSSO SISTEMA CLIQUE AQUI</span>
+            <ExternalLink className="w-4 h-4 text-amber-400 shrink-0" />
           </a>
         </div>
 
