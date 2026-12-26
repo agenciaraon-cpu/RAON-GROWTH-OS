@@ -4,13 +4,28 @@ import {
   QrCode, CheckCircle2, ShieldCheck, 
   Copy, Check, Clock, AlertCircle, 
   Sparkles, Lock, ArrowRight, LogOut, RefreshCw,
-  Zap, Building2, User, CheckCheck, ChevronDown
+  Zap, Building2, User, CheckCheck, ChevronDown, CreditCard
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { generatePixPayload, KNOWN_RAON_PIX_KEYS, PixKeyOption } from '../../lib/pix';
+import {
+  BillingCycle,
+  formatPlanPriceBRL,
+  getPlanConfig,
+  getPlanPrice,
+  loadSelectedPlan,
+  VAREJOU_PLANS,
+  VarejouPlanId,
+} from '../../lib/plans';
 
 export const PaymentCheckoutView: React.FC = () => {
-  const { currentUser, currentTenant, confirmPayment, logout } = useAuth();
+  const { currentUser, currentTenant, confirmPayment, updateSelectedPlan, logout } = useAuth();
+
+  const initialPlan = loadSelectedPlan();
+  const [planId, setPlanId] = useState<VarejouPlanId>(currentUser?.planId || initialPlan.planId);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>(
+    currentUser?.billingCycle || initialPlan.billingCycle
+  );
 
   // Chave Pix selecionada (padrão oficial: (75) 98864-4742)
   const [selectedKeyOption, setSelectedKeyOption] = useState<PixKeyOption>(
@@ -31,16 +46,25 @@ export const PaymentCheckoutView: React.FC = () => {
   const [timeRemaining, setTimeRemaining] = useState(15 * 60); // 15 minutos
   const [monitoringCount, setMonitoringCount] = useState(0);
 
-  const planPrice = 29.90;
+  const activePlan = getPlanConfig(planId);
+  const planPrice = getPlanPrice(planId, billingCycle);
+  const formattedPrice = formatPlanPriceBRL(planPrice);
+
+  const handlePlanChange = (nextPlanId: VarejouPlanId, nextCycle: BillingCycle) => {
+    setPlanId(nextPlanId);
+    setBillingCycle(nextCycle);
+    updateSelectedPlan(nextPlanId, nextCycle);
+  };
 
   // 1. Gera o Payload EMV Oficial e o QR Code em alta resolução
   useEffect(() => {
+    const txCode = `VAREJOU${planId.toUpperCase().slice(0, 3)}${billingCycle === 'yearly' ? 'A' : 'M'}`;
     const payload = generatePixPayload(
       selectedKeyOption.key,
       'RAON TECNOLOGIA',
       'SALVADOR',
       planPrice,
-      'VAREJOU2990'
+      txCode
     );
     setPixPayload(payload);
 
@@ -60,7 +84,7 @@ export const PaymentCheckoutView: React.FC = () => {
       .catch(err => {
         console.error('Erro ao gerar QR Code Pix:', err);
       });
-  }, [selectedKeyOption]);
+  }, [selectedKeyOption, planPrice, planId, billingCycle]);
 
   // 2. Contador regressivo de 15 minutos
   useEffect(() => {
@@ -103,7 +127,7 @@ export const PaymentCheckoutView: React.FC = () => {
     setCheckStepMessage('Verificando extrato e chave Pix: ' + selectedKeyOption.display + '...');
 
     await new Promise(r => setTimeout(r, 1400));
-    setCheckStepMessage('Localizando transferência de R$ 29,90...');
+    setCheckStepMessage(`Localizando transferência de ${formattedPrice}...`);
 
     await new Promise(r => setTimeout(r, 1200));
     const txId = `PIX-${Date.now().toString().slice(-8)}`;
@@ -138,7 +162,7 @@ export const PaymentCheckoutView: React.FC = () => {
               Acesso Liberado com Sucesso!
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              O sistema reconheceu o pagamento de R$ 29,90. Sua loja no <strong>Varejou</strong> está 100% pronta para operar.
+              O sistema reconheceu o pagamento de <strong className="font-mono">{formattedPrice}</strong> ({activePlan.name} {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}). Sua loja no <strong>Varejou</strong> está 100% pronta para operar.
             </p>
           </div>
 
@@ -147,6 +171,12 @@ export const PaymentCheckoutView: React.FC = () => {
               <span>Loja:</span>
               <strong className="text-slate-800 dark:text-slate-200 font-bold">
                 {currentTenant?.name || currentUser?.storeName || 'Loja Comercial'}
+              </strong>
+            </div>
+            <div className="flex justify-between text-slate-500 dark:text-slate-400">
+              <span>Plano:</span>
+              <strong className="text-slate-800 dark:text-slate-200">
+                Plano {activePlan.name} ({billingCycle === 'yearly' ? 'Anual' : 'Mensal'})
               </strong>
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
@@ -159,7 +189,9 @@ export const PaymentCheckoutView: React.FC = () => {
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-800 pt-2">
               <span>Valor Quitado:</span>
-              <strong className="text-emerald-600 dark:text-emerald-400 font-bold text-sm">R$ 29,90</strong>
+              <strong className="text-emerald-600 dark:text-emerald-400 font-bold font-mono tabular-nums text-sm">
+                {formattedPrice}
+              </strong>
             </div>
           </div>
 
@@ -212,29 +244,79 @@ export const PaymentCheckoutView: React.FC = () => {
           </button>
         </div>
 
-        {/* Card de Resumo do Plano (R$ 29,90) */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 text-xs font-bold uppercase tracking-wider">
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>Plano Completo Varejou — Mensal</span>
+        {/* Card de Resumo e Seleção do Plano */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-500/30 space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 text-xs font-bold uppercase tracking-wider">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>
+                  Plano {activePlan.name} — {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {activePlan.tagline}
+              </p>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Frente de Caixa (PDV), Roupas, Estoque, Clientes e WhatsApp. Sem taxa de adesão ou fidelidade.
-            </p>
+
+            <div className="text-left sm:text-right shrink-0">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                Valor para ativação
+              </span>
+              <div className="flex items-baseline gap-1">
+                <span className="text-2xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+                  {formattedPrice}
+                </span>
+                <span className="text-xs text-slate-400 font-medium">
+                  {billingCycle === 'yearly' ? '/ano' : '/mês'}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="text-left sm:text-right shrink-0">
-            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-              Valor para ativação
-            </span>
-            <div className="flex items-baseline gap-1">
-              <span className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-                R$ 29,90
-              </span>
-              <span className="text-xs text-slate-400 font-medium">/mês</span>
+          <div className="pt-3 border-t border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5">
+              {VAREJOU_PLANS.map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handlePlanChange(p.id, billingCycle)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    planId === p.id
+                      ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-900 dark:border-amber-500'
+                      : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex items-center gap-1.5">
+              {(['monthly', 'yearly'] as BillingCycle[]).map(cycle => (
+                <button
+                  key={cycle}
+                  type="button"
+                  onClick={() => handlePlanChange(planId, cycle)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    billingCycle === cycle
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {cycle === 'monthly' ? 'Mensal' : 'Anual'}
+                </button>
+              ))}
             </div>
           </div>
+        </div>
+
+        {/* Aviso de próxima etapa: Checkout Mercado Pago */}
+        <div className="px-4 py-3 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center gap-2.5 text-xs text-sky-800 dark:text-sky-300">
+          <CreditCard className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>Mercado Pago:</strong> o pagamento automático via Mercado Pago será conectado na próxima etapa. Por enquanto você pode finalizar pelo Pix abaixo.
+          </span>
         </div>
 
         {/* Área Exclusiva de Pagamento via PIX */}
@@ -328,8 +410,8 @@ export const PaymentCheckoutView: React.FC = () => {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Valor do Pix:</span>
-                  <strong className="text-emerald-600 dark:text-emerald-400 font-mono font-bold text-sm">
-                    R$ 29,90
+                  <strong className="text-emerald-600 dark:text-emerald-400 font-mono tabular-nums font-bold text-sm">
+                    {formattedPrice}
                   </strong>
                 </div>
               </div>

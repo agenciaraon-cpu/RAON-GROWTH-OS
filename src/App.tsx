@@ -21,7 +21,7 @@ import { ProfileView } from './features/profile/ProfileView';
 import { CompanySettingsView } from './features/tenants/CompanySettingsView';
 import { CreateTenantModal } from './features/tenants/CreateTenantModal';
 import { TeamManagementView } from './features/team/TeamManagementView';
-import { RaonAdminView } from './features/admin/RaonAdminView';
+import { SuperAdminShell } from './features/admin/SuperAdminShell';
 import { SupportView } from './features/support/SupportView';
 import { UnderConstructionView } from './features/future-modules/UnderConstructionView';
 
@@ -34,6 +34,13 @@ import { BirthdaysView } from './features/clients/BirthdaysView';
 import { SalesHistoryView } from './features/sales/SalesHistoryView';
 
 import { AppNavigationRoute } from './types';
+import {
+  BillingCycle,
+  loadSelectedPlan,
+  saveSelectedPlan,
+  SelectedPlanState,
+  VarejouPlanId,
+} from './lib/plans';
 
 function AppContent() {
   const {
@@ -44,7 +51,6 @@ function AppContent() {
     hasPaidAccess,
     isAccessBlocked,
     isPlatformAdmin,
-    toggleStoreBlock,
   } = useAuth();
 
   // Navigation route
@@ -56,6 +62,7 @@ function AppContent() {
   const [authScreen, setAuthScreen] = useState<'login' | 'register'>(
     isAutoStoreRegistration ? 'register' : 'login'
   );
+  const [selectedPlan, setSelectedPlan] = useState<SelectedPlanState>(() => loadSelectedPlan());
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
   const [isSupabaseSetupOpen, setIsSupabaseSetupOpen] = useState(false);
   const [isCreateTenantOpen, setIsCreateTenantOpen] = useState(false);
@@ -90,11 +97,23 @@ function AppContent() {
         {authScreen === 'login' ? (
           <LoginView
             onSwitchToRegister={() => setAuthScreen('register')}
+            onSelectPlan={(planId: VarejouPlanId, billingCycle: BillingCycle) => {
+              const next = { planId, billingCycle };
+              saveSelectedPlan(next);
+              setSelectedPlan(next);
+              setAuthScreen('register');
+            }}
             onOpenForgotPassword={() => setIsForgotPasswordOpen(true)}
             onOpenSupabaseSetup={() => setIsSupabaseSetupOpen(true)}
           />
         ) : (
           <RegisterView
+            selectedPlan={selectedPlan}
+            onChangePlan={(planId: VarejouPlanId, billingCycle: BillingCycle) => {
+              const next = { planId, billingCycle };
+              saveSelectedPlan(next);
+              setSelectedPlan(next);
+            }}
             onSwitchToLogin={() => setAuthScreen('login')}
             onSuccessRegister={() => {
               // Successfully registered: now automatically goes to payment area
@@ -115,12 +134,17 @@ function AppContent() {
     );
   }
 
+  // Painel Exclusivo do Super Admin (agenciaraon@gmail.com) — sem PDV, roupas ou loja
+  if (isPlatformAdmin) {
+    return <SuperAdminShell />;
+  }
+
   // Bloqueio manual pelo Gestor Máximo (impede acesso até liberação)
-  if (!isPlatformAdmin && isAccessBlocked) {
+  if (isAccessBlocked) {
     return <BlockedAccessView />;
   }
 
-  // Acesso Bloqueado antes de confirmar pagamento (exceto Admin Geral e contas liberadas)
+  // Acesso Bloqueado antes de confirmar pagamento (exceto contas liberadas)
   if (!hasPaidAccess) {
     return <PaymentCheckoutView />;
   }
@@ -157,7 +181,7 @@ function AppContent() {
       case 'team':
         return <TeamManagementView />;
       case 'raon_admin':
-        return <RaonAdminView onNavigate={setCurrentRoute} />;
+        return <DashboardOverview onNavigate={setCurrentRoute} />;
       case 'support':
         return <SupportView />;
       default:
@@ -196,21 +220,6 @@ function AppContent() {
         }`}
       >
         <div className="max-w-7xl mx-auto">
-          {isPlatformAdmin && currentTenant?.isBlocked && (
-            <div className="mb-4 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-red-600 dark:text-red-400">
-                Modo Gestor: você está visualizando "{currentTenant.name}" (esta loja está BLOQUEADA para o lojista).
-              </span>
-              <button
-                type="button"
-                onClick={() => toggleStoreBlock(currentTenant.id, false)}
-                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] self-start sm:self-auto cursor-pointer"
-              >
-                Liberar Acesso da Loja
-              </button>
-            </div>
-          )}
-
           <Breadcrumbs
             currentRoute={currentRoute}
             tenantName={currentTenant?.name}

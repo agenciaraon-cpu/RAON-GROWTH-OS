@@ -1,18 +1,28 @@
 import React, { useState } from 'react';
 import { 
   Lock, Mail, Eye, EyeOff, ArrowRight, 
-  Sparkles, MessageCircle, CheckCircle2, X, ExternalLink
+  Sparkles, Palette
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
+import { PlansModal } from './PlansModal';
+import {
+  BillingCycle,
+  CUSTOM_STORE_WHATSAPP_DISPLAY,
+  getCustomStoreWhatsAppUrl,
+  VarejouPlanId,
+} from '../../lib/plans';
 
 interface LoginViewProps {
   onSwitchToRegister: () => void;
+  onSelectPlan?: (planId: VarejouPlanId, billingCycle: BillingCycle) => void;
   onOpenForgotPassword: () => void;
   onOpenSupabaseSetup: () => void;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
   onSwitchToRegister,
+  onSelectPlan,
   onOpenForgotPassword,
 }) => {
   const { login, isLoading } = useAuth();
@@ -28,7 +38,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     localStorage.getItem('raon_remembered_email')
   ));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isConditionsModalOpen, setIsConditionsModalOpen] = useState(false);
+  const [isPlansModalOpen, setIsPlansModalOpen] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,11 +61,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
   };
 
-  const handleOpenWhatsAppConsult = () => {
-    const text = encodeURIComponent(
-      'Olá! Gostaria de consultar as condições para ter o Varejou como um app personalizado com pagamento único para a minha empresa.'
-    );
-    window.open(`https://wa.me/5571983032979?text=${text}`, '_blank');
+  const handleSelectPlan = (planId: VarejouPlanId, billingCycle: BillingCycle) => {
+    setIsPlansModalOpen(false);
+    if (onSelectPlan) {
+      onSelectPlan(planId, billingCycle);
+    } else {
+      onSwitchToRegister();
+    }
   };
 
   return (
@@ -102,47 +114,83 @@ export const LoginView: React.FC<LoginViewProps> = ({
             Mais vendas, controle total e máxima rentabilidade na sua loja.
           </h1>
 
-          {/* Subtítulo com Tudo Incluso + Destaque dos 29,90 */}
-          <div className="p-5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md text-left space-y-3 shadow-lg">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                Tudo incluso em um só lugar
-              </span>
+          {/* Seção: Conhecer Planos (Starter, Essential e Loja Personalizada) */}
+          <div className="p-5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md text-left space-y-4 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                  Planos Varejou
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-300">Mensal ou Anual</span>
             </div>
 
-            <p className="text-sm text-slate-200 font-medium leading-relaxed">
-              PDV, frente de caixa, roupas, estoque, clientes e WhatsApp.
-            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                <p className="text-xs font-extrabold text-white">Starter</p>
+                <p className="text-sm font-black font-mono tabular-nums text-amber-300 mt-0.5">
+                  R$ 29,90<span className="text-[10px] font-normal text-slate-300">/mês</span>
+                </p>
+                <p className="text-[10px] text-slate-300 mt-0.5 font-mono tabular-nums">
+                  ou R$ 290/ano
+                </p>
+              </div>
 
-            <div className="pt-2 border-t border-white/10 flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs text-slate-300">
-                Plano completo sem fidelidade:
-              </span>
-              <div className="inline-flex items-baseline gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 to-orange-500/20 border border-amber-400/40 text-white">
-                <span className="text-xs font-semibold text-amber-300">Tudo isso por apenas</span>
-                <span className="text-lg font-extrabold text-amber-400 font-mono">R$ 29,90</span>
-                <span className="text-[11px] text-slate-300">/ mês</span>
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/50">
+                <p className="text-xs font-extrabold text-white">Essential</p>
+                <p className="text-sm font-black font-mono tabular-nums text-amber-400 mt-0.5">
+                  R$ 49,90<span className="text-[10px] font-normal text-slate-200">/mês</span>
+                </p>
+                <p className="text-[10px] text-amber-200 mt-0.5 font-mono tabular-nums">
+                  ou R$ 490/ano
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30">
+                <p className="text-xs font-extrabold text-white">Personalizada</p>
+                <p className="text-xs font-bold text-emerald-300 mt-1">
+                  Sua marca & cores
+                </p>
+                <p className="text-[10px] text-slate-300 mt-0.5">
+                  Falar com a equipe
+                </p>
               </div>
             </div>
-          </div>
 
-          {/* Botão Grande de Consulta para App Personalizado com Pagamento Único */}
-          <div className="pt-1">
             <button
               type="button"
-              onClick={() => setIsConditionsModalOpen(true)}
-              className="w-full group p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:via-orange-400 hover:to-amber-500 text-slate-950 font-black shadow-xl shadow-amber-500/20 transition-all duration-200 transform hover:-translate-y-0.5 text-center flex flex-col items-center justify-center cursor-pointer border border-amber-300/40"
+              onClick={() => setIsPlansModalOpen(true)}
+              className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:via-orange-400 hover:to-amber-500 text-slate-950 font-black text-sm sm:text-base shadow-xl shadow-amber-500/20 transition flex items-center justify-center gap-2 cursor-pointer"
             >
-              <div className="flex items-center gap-2 text-base sm:text-lg font-black tracking-tight">
-                <span>Consulte agora</span>
-                <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-              </div>
-              <span className="text-xs sm:text-[13px] font-bold text-slate-900 mt-1">
-                Caso você queira ter um app personalizado com pagamento único, ver condições
-              </span>
+              <span>Conhecer Planos</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Botão direto para Loja Personalizada no WhatsApp */}
+          <a
+            href={getCustomStoreWhatsAppUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full p-3.5 rounded-2xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/40 text-white transition flex flex-col sm:flex-row items-center justify-between gap-2.5 text-left"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                <Palette className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-white">Loja Personalizada — Falar com a Equipe</p>
+                <p className="text-[11px] text-emerald-200 truncate">
+                  Sua logomarca, suas cores exclusivas e muito mais
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 text-white font-bold text-xs whitespace-nowrap shrink-0">
+              <WhatsAppIcon className="w-3.5 h-3.5" />
+              <span className="font-mono">{CUSTOM_STORE_WHATSAPP_DISPLAY}</span>
+            </span>
+          </a>
         </div>
 
         {/* Rodapé institucional limpo */}
@@ -287,79 +335,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
       </div>
 
-      {/* Modal de Condições: App Personalizado com Pagamento Único */}
-      {isConditionsModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-lg bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 text-slate-800 dark:text-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <img 
-                  src="/assets/aistudio/logovarejo_0f870eab.png" 
-                  alt="Varejou" 
-                  className="h-9 w-auto object-contain"
-                />
-                <div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                    App Personalizado — Pagamento Único
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Tenha o seu próprio software sem mensalidades recorrentes
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsConditionsModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <p>
-                Para empresas e redes comerciais que preferem autonomia total com <strong>pagamento único</strong>, disponibilizamos a versão personalizada do <strong>Varejou</strong>:
-              </p>
-
-              <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                  <span><strong>Identidade Visual Exclusiva:</strong> Sua logomarca, suas cores e domínio próprio (ex: suaempresa.com.br).</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                  <span><strong>Sem Mensalidades:</strong> Pagamento único com licença perpétua para as operações da sua loja.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                  <span><strong>Módulos Completos:</strong> PDV Frente de Caixa, controle de roupas e tamanhos, estoque, crediário e WhatsApp.</span>
-                </div>
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                  <span><strong>Suporte e Implantação:</strong> Treinamento de equipe e instalação assistida pela equipe RAON.</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-2 flex flex-col sm:flex-row items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleOpenWhatsAppConsult}
-                className="w-full sm:flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>Falar com Consultor no WhatsApp</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsConditionsModalOpen(false)}
-                className="w-full sm:w-auto py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal Interativo de Planos */}
+      <PlansModal
+        isOpen={isPlansModalOpen}
+        onClose={() => setIsPlansModalOpen(false)}
+        onSelectPlan={handleSelectPlan}
+      />
     </div>
   );
 };

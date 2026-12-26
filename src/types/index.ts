@@ -11,9 +11,13 @@ export interface Profile {
   avatarPath?: string | null;
   avatarUrl?: string | null;
   phone?: string | null;
+  birthDate?: string; // YYYY-MM-DD
   isPlatformAdmin?: boolean;
   accountRole?: 'admin' | 'client';
   paymentStatus?: 'pending' | 'confirmed';
+  planId?: 'starter' | 'essential';
+  billingCycle?: 'monthly' | 'yearly';
+  planPrice?: number;
   storeName?: string;
   storeColor?: string;
   createdAt: string;
@@ -50,12 +54,48 @@ export interface ManagedStoreRecord {
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string;
+  ownerBirthDate?: string; // YYYY-MM-DD
+  planName?: string;
+  monthlyFee?: number;
+  dueDate?: string; // YYYY-MM-DD (data de vencimento da assinatura)
+  lastPaymentAt?: string;
+  accessGrantedUntil?: string; // YYYY-MM-DD (dias de acesso cortesia/liberados)
+  notes?: string;
+  roleLabel?: 'client' | 'owner';
   paymentStatus: 'pending' | 'confirmed';
   isBlocked: boolean;
   isPaymentExempt: boolean;
   blockedAt?: string;
   blockedReason?: string;
   registeredAt: string;
+}
+
+export type AdminFinancialType = 'renewal' | 'payment' | 'courtesy' | 'charge' | 'adjustment';
+export type AdminFinancialMethod = 'pix' | 'cartao' | 'dinheiro' | 'transferencia' | 'isento';
+export type AdminFinancialStatus = 'paid' | 'pending' | 'canceled';
+
+export interface AdminFinancialEntry {
+  id: string;
+  tenantId?: string;
+  storeName: string;
+  ownerName: string;
+  ownerEmail: string;
+  type: AdminFinancialType;
+  amount: number;
+  method: AdminFinancialMethod;
+  status: AdminFinancialStatus;
+  referenceDate: string; // YYYY-MM-DD
+  dueDate?: string; // YYYY-MM-DD
+  notes?: string;
+  createdAt: string;
+}
+
+export interface AdminSettings {
+  defaultMonthlyFee: number;
+  adminWhatsApp: string;
+  pixKey?: string;
+  birthdayTemplate: string;
+  billingTemplate: string;
 }
 
 export interface Role {
@@ -178,6 +218,11 @@ export type AppNavigationRoute =
   | 'settings'
   | 'profile'
   | 'raon_admin'
+  | 'admin_overview'
+  | 'admin_clients'
+  | 'admin_finance'
+  | 'admin_due_dates'
+  | 'admin_birthdays'
   | 'support';
 
 // ==============================================================================

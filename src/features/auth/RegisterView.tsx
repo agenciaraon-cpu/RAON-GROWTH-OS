@@ -1,28 +1,50 @@
 import React, { useState } from 'react';
 import { 
   User, Mail, Lock, Eye, EyeOff, ArrowRight, 
-  Store, Phone, ArrowLeft, Palette, Sparkles, AlertCircle
+  Store, Phone, ArrowLeft, Palette, Sparkles, AlertCircle, Calendar
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ColorThemePicker } from '../../components/common/ColorThemePicker';
 import { useTheme } from '../../context/ThemeContext';
+import { PlansModal } from './PlansModal';
+import {
+  BillingCycle,
+  formatPlanPriceBRL,
+  getPlanConfig,
+  getPlanPrice,
+  loadSelectedPlan,
+  saveSelectedPlan,
+  SelectedPlanState,
+  VarejouPlanId,
+} from '../../lib/plans';
 
 interface RegisterViewProps {
+  selectedPlan?: SelectedPlanState;
+  onChangePlan?: (planId: VarejouPlanId, billingCycle: BillingCycle) => void;
   onSwitchToLogin: () => void;
   onSuccessRegister: () => void;
 }
 
 export const RegisterView: React.FC<RegisterViewProps> = ({
+  selectedPlan,
+  onChangePlan,
   onSwitchToLogin,
   onSuccessRegister,
 }) => {
   const { register, isLoading } = useAuth();
   const { colorThemeOption } = useTheme();
+  const [localPlan, setLocalPlan] = useState<SelectedPlanState>(() => selectedPlan || loadSelectedPlan());
+  const [isPlansModalOpen, setIsPlansModalOpen] = useState(false);
+
+  const activePlan = selectedPlan || localPlan;
+  const activePlanConfig = getPlanConfig(activePlan.planId);
+  const activePlanPrice = getPlanPrice(activePlan.planId, activePlan.billingCycle);
 
   // Campos solicitados pelo usuário
   const [fullName, setFullName] = useState('');
   const [storeName, setStoreName] = useState('');
   const [storeWhatsApp, setStoreWhatsApp] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -78,7 +100,11 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
       storeWhatsApp: storeWhatsApp.trim(),
       email: email.trim().toLowerCase(),
       password,
+      birthDate: birthDate || undefined,
       storeColor: colorThemeOption.hex,
+      planId: activePlan.planId,
+      billingCycle: activePlan.billingCycle,
+      planPrice: activePlanPrice,
     });
 
     if (res.success) {
@@ -116,24 +142,30 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
             </div>
           </div>
 
-          {/* Destaque do Plano Varejou R$ 29,90/mês */}
+          {/* Destaque do Plano Selecionado (Starter / Essential) */}
           <div className="mt-3 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
-              <div>
-                <span className="text-xs font-bold text-slate-900 dark:text-white block">
-                  Plano Varejou Completo
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
+                  Plano {activePlanConfig.name} — {activePlan.billingCycle === 'yearly' ? 'Anual' : 'Mensal'}
                 </span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
-                  Frente de Caixa (PDV), Roupas, Estoque, Clientes e WhatsApp
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsPlansModalOpen(true)}
+                  className="text-[11px] font-bold text-[#345CF3] hover:underline cursor-pointer"
+                >
+                  Trocar plano
+                </button>
               </div>
             </div>
             <div className="text-right shrink-0">
-              <span className="text-base font-extrabold text-amber-500 font-mono block">
-                R$ 29,90
+              <span className="text-base font-extrabold text-amber-500 font-mono tabular-nums block">
+                {formatPlanPriceBRL(activePlanPrice)}
               </span>
-              <span className="text-[9px] text-slate-400">/mês</span>
+              <span className="text-[9px] text-slate-400">
+                {activePlan.billingCycle === 'yearly' ? '/ano' : '/mês'}
+              </span>
             </div>
           </div>
         </div>
@@ -216,6 +248,22 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-[#345CF3] outline-hidden"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Data de Nascimento do Responsável */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Data de Nascimento do Responsável <span className="text-slate-400 font-normal">(opcional)</span>
+            </label>
+            <div className="relative">
+              <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                type="date"
+                value={birthDate}
+                onChange={e => setBirthDate(e.target.value)}
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#345CF3] outline-hidden font-mono"
+              />
             </div>
           </div>
 
@@ -303,6 +351,18 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
           </p>
         </div>
       </div>
+
+      <PlansModal
+        isOpen={isPlansModalOpen}
+        initialCycle={activePlan.billingCycle}
+        onClose={() => setIsPlansModalOpen(false)}
+        onSelectPlan={(planId, billingCycle) => {
+          saveSelectedPlan({ planId, billingCycle });
+          setLocalPlan({ planId, billingCycle });
+          onChangePlan?.(planId, billingCycle);
+          setIsPlansModalOpen(false);
+        }}
+      />
     </div>
   );
 };
