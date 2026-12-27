@@ -81,6 +81,7 @@ export const PaymentCheckoutView: React.FC = () => {
   // Estado do Mercado Pago
   const [mpConfigured, setMpConfigured] = useState<boolean | null>(null);
   const [mpUnavailableReason, setMpUnavailableReason] = useState<'not_configured' | 'network' | null>(null);
+  const [mpDiagnostic, setMpDiagnostic] = useState<string | null>(null);
   const [isRefreshingMpStatus, setIsRefreshingMpStatus] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
   const [isCreatingPreference, setIsCreatingPreference] = useState(false);
@@ -144,22 +145,32 @@ export const PaymentCheckoutView: React.FC = () => {
     try {
       const res = await fetch('/api/mercadopago/status', { cache: 'no-store' });
       const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !contentType.includes('application/json')) {
+      if (!res.ok) {
         setMpConfigured(false);
         setMpUnavailableReason('network');
+        setMpDiagnostic(`HTTP ${res.status}`);
+        return;
+      }
+      if (!contentType.includes('application/json')) {
+        setMpConfigured(false);
+        setMpUnavailableReason('network');
+        setMpDiagnostic('Rota de API retornou HTML em vez de JSON');
         return;
       }
       const data = await res.json();
       if (data?.configured) {
         setMpConfigured(true);
         setMpUnavailableReason(null);
+        setMpDiagnostic(null);
       } else {
         setMpConfigured(false);
         setMpUnavailableReason('not_configured');
+        setMpDiagnostic(null);
       }
     } catch {
       setMpConfigured(false);
       setMpUnavailableReason('network');
+      setMpDiagnostic('Falha de rede ao acessar /api/mercadopago/status');
     } finally {
       setIsRefreshingMpStatus(false);
     }
@@ -673,6 +684,11 @@ export const PaymentCheckoutView: React.FC = () => {
                     </>
                   )}
                 </p>
+                {mpDiagnostic && (
+                  <p className="text-[11px] font-mono text-amber-700/80 dark:text-amber-300/80">
+                    Detalhe: {mpDiagnostic}
+                  </p>
+                )}
               </div>
             )}
 

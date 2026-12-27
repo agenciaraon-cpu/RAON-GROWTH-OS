@@ -7,6 +7,25 @@ import {
   verifyMercadoPagoWebhookSignature,
 } from '../../src/server/mercadoPagoService.ts';
 
+export const config = {
+  path: '/api/mercadopago/*',
+};
+
+function syncNetlifyEnv() {
+  try {
+    const netlifyEnv = (globalThis as { Netlify?: { env?: { get?: (k: string) => string | undefined } } }).Netlify?.env;
+    if (!netlifyEnv?.get) return;
+    for (const key of ['MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_WEBHOOK_SECRET', 'APP_URL']) {
+      if (!process.env[key]) {
+        const val = netlifyEnv.get(key);
+        if (val) process.env[key] = val;
+      }
+    }
+  } catch {
+    // ignore if not running under Netlify Functions v2 runtime
+  }
+}
+
 function jsonResponse(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -49,6 +68,7 @@ async function readJsonBody(req: Request): Promise<Record<string, any>> {
 }
 
 export default async function handler(req: Request): Promise<Response> {
+  syncNetlifyEnv();
   try {
     const reqUrl = new URL(req.url);
     const subPath = getSubPath(reqUrl.pathname);
