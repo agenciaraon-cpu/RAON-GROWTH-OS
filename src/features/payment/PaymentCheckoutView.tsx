@@ -80,6 +80,8 @@ export const PaymentCheckoutView: React.FC = () => {
 
   // Estado do Mercado Pago
   const [mpConfigured, setMpConfigured] = useState<boolean | null>(null);
+  const [mpUnavailableReason, setMpUnavailableReason] = useState<'not_configured' | 'network' | null>(null);
+  const [isRefreshingMpStatus, setIsRefreshingMpStatus] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
   const [isCreatingPreference, setIsCreatingPreference] = useState(false);
   const [mpCheckoutUrl, setMpCheckoutUrl] = useState<string | null>(null);
@@ -136,23 +138,36 @@ export const PaymentCheckoutView: React.FC = () => {
     [confirmPayment, paymentSuccess]
   );
 
-  // 1. Verifica disponibilidade do Mercado Pago no servidor
-  useEffect(() => {
-    let active = true;
-    fetch('/api/mercadopago/status')
-      .then(res => (res.ok ? res.json() : { configured: false }))
-      .then(data => {
-        if (!active) return;
-        setMpConfigured(Boolean(data?.configured));
-      })
-      .catch(() => {
-        if (!active) return;
+  // 1. Verifica disponibilidade do Mercado Pago no servidor (sem cache)
+  const checkMpAvailability = useCallback(async () => {
+    setIsRefreshingMpStatus(true);
+    try {
+      const res = await fetch('/api/mercadopago/status', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
         setMpConfigured(false);
-      });
-    return () => {
-      active = false;
-    };
+        setMpUnavailableReason('network');
+        return;
+      }
+      const data = await res.json();
+      if (data?.configured) {
+        setMpConfigured(true);
+        setMpUnavailableReason(null);
+      } else {
+        setMpConfigured(false);
+        setMpUnavailableReason('not_configured');
+      }
+    } catch {
+      setMpConfigured(false);
+      setMpUnavailableReason('network');
+    } finally {
+      setIsRefreshingMpStatus(false);
+    }
   }, []);
+
+  useEffect(() => {
+    checkMpAvailability();
+  }, [checkMpAvailability]);
 
   // 2. Verifica retorno automático do Checkout Pro (?mp_status=...&payment_id=...)
   useEffect(() => {
@@ -576,7 +591,12 @@ export const PaymentCheckoutView: React.FC = () => {
         <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => setActiveTab('mercadopago')}
+            onClick={() => {
+              setActiveTab('mercadopago');
+              if (mpConfigured === false) {
+                checkMpAvailability();
+              }
+            }}
             className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'mercadopago'
                 ? 'bg-[#009EE3] text-white shadow-sm'
@@ -619,15 +639,39 @@ export const PaymentCheckoutView: React.FC = () => {
             )}
 
             {mpConfigured === false && (
-              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs space-y-2">
-                <div className="flex items-center gap-2 font-extrabold">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span>Aguardando credencial do Mercado Pago no servidor</span>
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 font-extrabold">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      {mpUnavailableReason === 'network'
+                        ? 'Servidor de pagamentos indisponível neste link'
+                        : 'Aguardando credencial do Mercado Pago neste ambiente'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={checkMpAvailability}
+                    disabled={isRefreshingMpStatus}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-900 dark:text-amber-100 font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isRefreshingMpStatus ? 'animate-spin' : ''}`} />
+                    <span>{isRefreshingMpStatus ? 'Verificando...' : 'Verificar novamente'}</span>
+                  </button>
                 </div>
                 <p className="leading-relaxed text-amber-800/90 dark:text-amber-200/90">
-                  A integração com o Mercado Pago já está pronta. Para ativar as cobranças reais (Cartão, Boleto e Pix automático), configure a variável de ambiente{' '}
-                  <strong className="font-mono">MERCADOPAGO_ACCESS_TOKEN</strong> nas configurações do servidor. Enquanto isso, você pode usar a aba{' '}
-                  <strong>Pix Direto</strong>.
+                  {mpUnavailableReason === 'network' ? (
+                    <>
+                      Não foi possível conectar ao servidor do Mercado Pago nesta página. Recarregue o aplicativo no link de desenvolvimento atualizado ou utilize a aba{' '}
+                      <strong>Pix Direto</strong> (aceito em PicPay e qualquer banco).
+                    </>
+                  ) : (
+                    <>
+                      A integração com o Mercado Pago já está pronta. Se você já configurou{' '}
+                      <strong className="font-mono">MERCADOPAGO_ACCESS_TOKEN</strong>, atualize a página (ou republique o app se estiver no link compartilhado). Enquanto isso, você pode usar a aba{' '}
+                      <strong>Pix Direto</strong> (aceito em PicPay e qualquer banco).
+                    </>
+                  )}
                 </p>
               </div>
             )}
