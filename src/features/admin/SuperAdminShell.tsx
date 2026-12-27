@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  Eye,
 } from 'lucide-react';
 import { AppNavigationRoute, ManagedStoreRecord } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -53,6 +54,7 @@ export const SuperAdminShell: React.FC = () => {
     adminDeleteClient,
     adminRenewSubscription,
     adminGrantAccessDays,
+    enterClientPreview,
   } = useAuth();
   const { effectiveTheme, toggleTheme } = useTheme();
 
@@ -135,6 +137,7 @@ export const SuperAdminShell: React.FC = () => {
             onGrantDays={rec => setGrantRecord(rec)}
             onBlockClient={rec => setBlockRecord(rec)}
             onDeleteClient={rec => setDeleteRecord(rec)}
+            onPreviewClient={rec => enterClientPreview(rec.tenant.id)}
           />
         );
       case 'admin_finance':
@@ -232,8 +235,17 @@ export const SuperAdminShell: React.FC = () => {
           })}
         </nav>
 
-        {/* Admin Account & Logout */}
+        {/* Admin Account & Preview Switch & Logout */}
         <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => enterClientPreview()}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer shadow-xs"
+            title="Abrir todo o aplicativo como o cliente vê"
+          >
+            <Eye className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Visão do Cliente</span>}
+          </button>
           {!sidebarCollapsed && (
             <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -277,6 +289,16 @@ export const SuperAdminShell: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => enterClientPreview()}
+            title="Trocar para a visão completa do aplicativo como cliente"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition cursor-pointer whitespace-nowrap"
+          >
+            <Eye className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Ver como Cliente</span>
+            <span className="sm:hidden">Cliente</span>
+          </button>
           <button
             type="button"
             onClick={() => refreshManagedStores()}

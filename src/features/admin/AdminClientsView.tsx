@@ -12,6 +12,7 @@ import {
   Phone,
   Cake,
   Users,
+  Eye,
 } from 'lucide-react';
 import { ManagedStoreRecord } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -33,6 +34,7 @@ interface AdminClientsViewProps {
   onGrantDays: (record: ManagedStoreRecord) => void;
   onBlockClient: (record: ManagedStoreRecord) => void;
   onDeleteClient: (record: ManagedStoreRecord) => void;
+  onPreviewClient?: (record: ManagedStoreRecord) => void;
 }
 
 export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
@@ -42,6 +44,7 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
   onGrantDays,
   onBlockClient,
   onDeleteClient,
+  onPreviewClient,
 }) => {
   const { managedStores, toggleStoreBlock, adminSettings } = useAuth();
   const [search, setSearch] = useState('');
@@ -233,6 +236,16 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
                         </td>
                         <td className="py-3 px-4 align-top">
                           <div className="flex items-center justify-end gap-1">
+                            {onPreviewClient && (
+                              <button
+                                type="button"
+                                onClick={() => onPreviewClient(rec)}
+                                title="Visualizar e editar esta loja como cliente"
+                                className="p-1.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-slate-950 transition cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {waUrl && (
                               <a
                                 href={waUrl}
@@ -382,6 +395,16 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+                    {onPreviewClient && (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewClient(rec)}
+                        className="py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Ver Loja</span>
+                      </button>
+                    )}
                     {!rec.isPaymentExempt && (
                       <button
                         type="button"

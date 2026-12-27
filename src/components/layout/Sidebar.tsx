@@ -39,7 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
 }) => {
-  const { currentTenant, isPlatformAdmin, hasRole } = useAuth();
+  const { currentTenant, isPlatformAdmin, isAdminPreviewingClient, hasRole } = useAuth();
   const { clients } = useRetailData();
   const { today: todayBirthdays, month: monthBirthdays } = categorizeBirthdays(clients);
 
@@ -122,7 +122,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside 
-      className={`hidden md:flex fixed top-0 left-0 z-40 h-screen transition-all duration-300 ease-in-out border-r flex-col justify-between ${
+      className={`hidden md:flex fixed left-0 z-40 transition-all duration-300 ease-in-out border-r flex-col justify-between ${
+        isAdminPreviewingClient ? 'top-11 h-[calc(100vh-2.75rem)]' : 'top-0 h-screen'
+      } ${
         collapsed ? 'w-20' : 'w-72'
       } bg-[#FFFFFF] dark:bg-[#0B1225] border-slate-200 dark:border-slate-800/80 shadow-xs`}
     >

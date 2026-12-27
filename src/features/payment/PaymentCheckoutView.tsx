@@ -864,7 +864,7 @@ export const PaymentCheckoutView: React.FC = () => {
             )}
 
             <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-              Os valores são calculados com segurança no servidor e a liberação só ocorre após confirmação oficial.
+              Seu e-mail e sua loja só são cadastrados definitivamente após a confirmação do pagamento. Caso saia antes de pagar, você poderá refazer a inscrição normalmente.
             </p>
           </div>
         )}

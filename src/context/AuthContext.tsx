@@ -90,6 +90,8 @@ interface AuthContextType {
   tenantMembers: TenantMember[];
   tenantSettings: TenantSettings | null;
   isPlatformAdmin: boolean;
+  isAdminPreviewingClient: boolean;
+  adminPreviewTenantId: string | null;
   hasPaidAccess: boolean;
   isAccessBlocked: boolean;
   blockedReason?: string;
@@ -116,6 +118,8 @@ interface AuthContextType {
   removeMember: (memberId: string) => Promise<{ success: boolean; error?: string }>;
   toggleStoreBlock: (tenantId: string, blocked: boolean, reason?: string) => void;
   refreshManagedStores: () => void;
+  enterClientPreview: (tenantId?: string) => void;
+  exitClientPreview: () => void;
   hasRole: (roles: RoleCode | RoleCode[]) => boolean;
   setSandboxMode: (enabled: boolean) => void;
 
@@ -136,8 +140,26 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const GLOBAL_STORES_KEY = 'varejou_global_stores';
 const ADMIN_FINANCE_KEY = 'varejou_admin_finance_ledger';
 const ADMIN_SETTINGS_KEY = 'varejou_admin_settings';
+const ADMIN_PREVIEW_KEY = 'varejou_admin_preview_tenant_id';
+const PENDING_REGISTRATION_KEY = 'varejou_pending_registration';
 const DEMOS_PURGED_KEY = 'varejou_demos_purged_v2';
 const SANDRA_PLACEHOLDER_ID = 'tenant-sandra-danila-main';
+const ADMIN_PREVIEW_FALLBACK_TENANT: Tenant = {
+  id: 'admin-preview-store',
+  name: 'Loja Modelo (Visão Admin)',
+  slug: 'admin-preview-store',
+  email: 'agenciaraon@gmail.com',
+  ownerName: 'Thiago Pinheiro',
+  ownerEmail: 'agenciaraon@gmail.com',
+  phone: '(71) 98303-2979',
+  segment: 'Varejo',
+  status: 'active',
+  paymentStatus: 'confirmed',
+  isBlocked: false,
+  logoUrl: null,
+  createdAt: '2025-01-01T10:00:00Z',
+  updatedAt: '2025-01-01T10:00:00Z',
+};
 const EXEMPT_FREE_EMAILS = ['sandradanila@hotmail.com', 'somosraon@gmail.com', 'agenciaraon@gmail.com'];
 const DEMO_TENANT_IDS = new Set(['tenant-loja-1', 'tenant-loja-2', 'tenant-somosraon']);
 const DEMO_EMAILS = new Set([
@@ -475,6 +497,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return DEMO_TENANT_IDS.has(saved) ? '' : saved;
   });
 
+  const [adminPreviewTenantId, setAdminPreviewTenantId] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(ADMIN_PREVIEW_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
+
   const [tenantMembers, setTenantMembers] = useState<TenantMember[]>(() => {
     const saved = safeParseJSON<TenantMember[]>(localStorage.getItem('raon_tenant_members'), []);
     return saved.filter(m => !DEMO_TENANT_IDS.has(m.tenantId) && !DEMO_EMAILS.has((m.userEmail || '').toLowerCase()));
@@ -705,6 +735,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     : null;
 
   const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
+  const isAdminPreviewingClient = Boolean(isPlatformAdmin && adminPreviewTenantId);
+
+  const effectiveUserTenants: Tenant[] = isAdminPreviewingClient
+    ? managedStores.length > 0
+      ? managedStores.map(m => m.tenant)
+      : [ADMIN_PREVIEW_FALLBACK_TENANT]
+    : userTenants;
+
+  const effectiveCurrentTenant: Tenant | null = isAdminPreviewingClient
+    ? effectiveUserTenants.find(t => t.id === adminPreviewTenantId) || effectiveUserTenants[0] || null
+    : currentTenant;
+
   const hasPaidAccess = Boolean(
     currentUser &&
       (currentUser.isPlatformAdmin ||
@@ -727,86 +769,115 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     await new Promise(r => setTimeout(r, 600));
 
-    if (currentUser) {
-      const updatedUser: Profile = {
-        ...currentUser,
-        paymentStatus: 'confirmed',
-      };
-      setCurrentUser(updatedUser);
-      localStorage.setItem('raon_user', JSON.stringify(updatedUser));
+    const pendingReg = safeParseJSON<{
+      email: string;
+      password: string;
+      profile: Profile;
+      tenant: Tenant;
+      member: TenantMember;
+      birthDate?: string;
+    } | null>(localStorage.getItem(PENDING_REGISTRATION_KEY), null);
 
-      // Update in registered accounts database as well
-      const accountsJson = localStorage.getItem('varejou_registered_accounts');
-      if (accountsJson) {
-        try {
-          const accounts: any[] = JSON.parse(accountsJson);
-          const updatedAccounts = accounts.map(acc => {
-            if (acc.email.toLowerCase() === updatedUser.email.toLowerCase()) {
-              return {
-                ...acc,
-                profile: updatedUser,
-                tenant: {
-                  ...acc.tenant,
-                  paymentStatus: 'confirmed',
-                  status: acc.isBlocked ? 'suspended' : 'active',
-                },
-              };
-            }
-            return acc;
-          });
-          localStorage.setItem('varejou_registered_accounts', JSON.stringify(updatedAccounts));
-        } catch (e) {}
-      }
+    const activeUser = currentUser || pendingReg?.profile || null;
+    const activeTenant = currentTenant || pendingReg?.tenant || null;
+    const selectedPlanId: VarejouPlanId = activeUser?.planId || loadSelectedPlan().planId;
+    const selectedCycle: BillingCycle = activeUser?.billingCycle || loadSelectedPlan().billingCycle;
+    const cycleDays = selectedCycle === 'yearly' ? 365 : 30;
+    const paidAmount = getPlanPrice(selectedPlanId, selectedCycle);
+    const planLabel = getPlanDisplayName(selectedPlanId, selectedCycle);
+    const nextDueDate = computeNextDueDate(undefined, cycleDays);
+
+    let confirmedUser: Profile | null = null;
+    if (activeUser) {
+      confirmedUser = {
+        ...activeUser,
+        paymentStatus: 'confirmed',
+        planId: selectedPlanId,
+        billingCycle: selectedCycle,
+        planPrice: paidAmount,
+        updatedAt: new Date().toISOString(),
+      };
+      setCurrentUser(confirmedUser);
+      localStorage.setItem('raon_user', JSON.stringify(confirmedUser));
     }
 
-    if (currentTenant) {
-      const selectedPlanId: VarejouPlanId = currentUser?.planId || loadSelectedPlan().planId;
-      const selectedCycle: BillingCycle = currentUser?.billingCycle || loadSelectedPlan().billingCycle;
-      const cycleDays = selectedCycle === 'yearly' ? 365 : 30;
-      const paidAmount = getPlanPrice(selectedPlanId, selectedCycle);
-      const planLabel = getPlanDisplayName(selectedPlanId, selectedCycle);
-      const nextDueDate = computeNextDueDate(undefined, cycleDays);
+    if (activeTenant && confirmedUser) {
+      const confirmedTenant: Tenant = {
+        ...activeTenant,
+        paymentStatus: 'confirmed',
+        status: activeTenant.isBlocked ? 'suspended' : 'active',
+        updatedAt: new Date().toISOString(),
+      };
+      const emailLower = confirmedUser.email.toLowerCase();
+      const matchingPending =
+        pendingReg && pendingReg.email.toLowerCase() === emailLower ? pendingReg : null;
 
-      const updatedTenants = userTenants.map(t => {
-        if (t.id === currentTenant.id) {
-          const nextTenant: Tenant = {
-            ...t,
-            paymentStatus: 'confirmed' as const,
-            status: (t.isBlocked ? 'suspended' : 'active') as Tenant['status'],
-          };
-          const nextGlobal = upsertStoreInRegistry(nextTenant, {
-            ownerName: currentUser?.fullName || nextTenant.ownerName || 'Lojista',
-            ownerEmail: currentUser?.email || nextTenant.ownerEmail || '',
-            ownerPhone: nextTenant.phone || currentUser?.phone || '',
-            paymentStatus: 'confirmed',
-          });
-          // Update dueDate, planName, monthlyFee, and lastPaymentAt on global record
-          const withDue = nextGlobal.map(rec =>
-            rec.tenant.id === nextTenant.id
+      // 1. Agora sim: registra definitivamente em varejou_registered_accounts
+      const existingAccounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
+      const alreadyExists = existingAccounts.some(acc => (acc?.email || '').toLowerCase() === emailLower);
+
+      const updatedAccounts = alreadyExists
+        ? existingAccounts.map(acc =>
+            (acc?.email || '').toLowerCase() === emailLower
               ? {
-                  ...rec,
-                  planName: rec.isPaymentExempt ? rec.planName : planLabel,
-                  monthlyFee: rec.isPaymentExempt ? 0 : getPlanPrice(selectedPlanId, 'monthly'),
-                  dueDate: rec.dueDate && rec.dueDate > getTodayYMD() ? rec.dueDate : nextDueDate,
-                  lastPaymentAt: new Date().toISOString(),
+                  ...acc,
+                  password: matchingPending?.password || acc.password || '',
+                  profile: confirmedUser,
+                  tenant: confirmedTenant,
+                  isBlocked: Boolean(acc.isBlocked),
                 }
-              : rec
-          );
-          localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(withDue));
-          setManagedStores(withDue);
-          return nextTenant;
-        }
-        return t;
-      });
+              : acc
+          )
+        : [
+            ...existingAccounts,
+            {
+              email: emailLower,
+              password: matchingPending?.password || '',
+              profile: confirmedUser,
+              tenant: confirmedTenant,
+              isBlocked: false,
+            },
+          ];
+      localStorage.setItem('varejou_registered_accounts', JSON.stringify(updatedAccounts));
 
-      // Log real payment into Super Admin Financial Ledger
-      if (currentUser && !EXEMPT_FREE_EMAILS.includes(currentUser.email.toLowerCase())) {
+      // 2. Registra associação de membro somente agora
+      if (matchingPending?.member) {
+        setTenantMembers(prev => [
+          ...prev.filter(m => !(m.tenantId === confirmedTenant.id && m.userId === confirmedUser!.id)),
+          matchingPending.member,
+        ]);
+      }
+
+      // 3. Registra loja no painel do Super Admin somente após pagamento confirmado
+      const nextGlobal = upsertStoreInRegistry(confirmedTenant, {
+        ownerName: confirmedUser.fullName || confirmedTenant.ownerName || 'Lojista',
+        ownerEmail: emailLower,
+        ownerPhone: confirmedTenant.phone || confirmedUser.phone || '',
+        paymentStatus: 'confirmed',
+      });
+      const withDue = nextGlobal.map(rec =>
+        rec.tenant.id === confirmedTenant.id
+          ? {
+              ...rec,
+              ownerBirthDate: matchingPending?.birthDate || confirmedUser?.birthDate || rec.ownerBirthDate,
+              planName: rec.isPaymentExempt ? rec.planName : planLabel,
+              monthlyFee: rec.isPaymentExempt ? 0 : getPlanPrice(selectedPlanId, 'monthly'),
+              dueDate: rec.dueDate && rec.dueDate > getTodayYMD() ? rec.dueDate : nextDueDate,
+              lastPaymentAt: new Date().toISOString(),
+            }
+          : rec
+      );
+      localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(withDue));
+      setManagedStores(withDue);
+
+      // 4. Registra pagamento real no Financeiro do Super Admin
+      if (!EXEMPT_FREE_EMAILS.includes(emailLower)) {
         const ledgerEntry: AdminFinancialEntry = {
           id: `fin-${Date.now()}`,
-          tenantId: currentTenant.id,
-          storeName: currentTenant.name,
-          ownerName: currentUser.fullName,
-          ownerEmail: currentUser.email.toLowerCase(),
+          tenantId: confirmedTenant.id,
+          storeName: confirmedTenant.name,
+          ownerName: confirmedUser.fullName,
+          ownerEmail: emailLower,
           type: 'payment',
           amount: paidAmount,
           method: method === 'pix' ? 'pix' : 'cartao',
@@ -824,10 +895,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAdminFinancialEntries(nextLedger);
       }
 
+      const updatedTenants = userTenants.some(t => t.id === confirmedTenant.id)
+        ? userTenants.map(t => (t.id === confirmedTenant.id ? confirmedTenant : t))
+        : [confirmedTenant];
       setUserTenants(updatedTenants);
+      setCurrentTenantId(confirmedTenant.id);
       localStorage.setItem('raon_tenants', JSON.stringify(updatedTenants));
-      if (currentUser?.email) {
-        localStorage.setItem(`varejou_user_tenants_${currentUser.email.toLowerCase()}`, JSON.stringify(updatedTenants));
+      localStorage.setItem(`varejou_user_tenants_${emailLower}`, JSON.stringify(updatedTenants));
+
+      // 5. Remove rascunho pendente agora que foi efetivado
+      if (matchingPending) {
+        localStorage.removeItem(PENDING_REGISTRATION_KEY);
       }
     }
 
@@ -1152,10 +1230,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const planPrice = getPlanPrice(planId, billingCycle);
     const planDisplayName = getPlanDisplayName(planId, billingCycle);
 
-    // Validation
+    // Validation: só bloqueia e-mails já cadastrados com pagamento confirmado (ou admin/isentos)
     const existingAccounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
     const isSandraClient = email === 'sandradanila@hotmail.com';
-    if (!isSandraClient && (existingAccounts.some(acc => acc.email === email) || email === 'agenciaraon@gmail.com')) {
+    const hasConfirmedDuplicate = existingAccounts.some(
+      acc =>
+        (acc?.email || '').toLowerCase() === email &&
+        (acc?.profile?.paymentStatus === 'confirmed' ||
+          acc?.tenant?.paymentStatus === 'confirmed' ||
+          Boolean(acc?.createdByAdmin))
+    );
+    if (!isSandraClient && (hasConfirmedDuplicate || email === 'agenciaraon@gmail.com')) {
       setIsLoading(false);
       return { success: false, error: 'Este e-mail já está cadastrado. Faça login ou utilize outro.' };
     }
@@ -1216,42 +1301,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
 
-    // Save in registered accounts database
-    const filteredAccounts = existingAccounts.filter(acc => acc.email !== email);
-    filteredAccounts.push({
-      email,
-      password,
-      profile: newProfile,
-      tenant: newTenant,
-      isBlocked: false,
-    });
-    localStorage.setItem('varejou_registered_accounts', JSON.stringify(filteredAccounts));
-    localStorage.setItem(`varejou_user_tenants_${email}`, JSON.stringify([newTenant]));
+    if (isPaymentExempt) {
+      // Conta isenta (Sandra Danila): registra imediatamente sem cobrança
+      const filteredAccounts = existingAccounts.filter(acc => (acc?.email || '').toLowerCase() !== email);
+      filteredAccounts.push({
+        email,
+        password,
+        profile: newProfile,
+        tenant: newTenant,
+        isBlocked: false,
+      });
+      localStorage.setItem('varejou_registered_accounts', JSON.stringify(filteredAccounts));
+      localStorage.setItem(`varejou_user_tenants_${email}`, JSON.stringify([newTenant]));
 
-    const nextRegistry = upsertStoreInRegistry(newTenant, {
-      ownerName: fullName,
-      ownerEmail: email,
-      ownerPhone: storeWhatsApp,
-      paymentStatus: isPaymentExempt ? 'confirmed' : 'pending',
-      isBlocked: false,
-    });
-    const updatedWithMeta = nextRegistry.map(rec =>
-      rec.tenant.id === newTenant.id
-        ? {
-            ...rec,
-            ownerBirthDate: birthDate || rec.ownerBirthDate,
-            planName: isPaymentExempt ? 'Acesso Livre (Isento)' : planDisplayName,
-            monthlyFee: isPaymentExempt ? 0 : getPlanPrice(planId, 'monthly'),
-          }
-        : rec
-    );
-    localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(updatedWithMeta));
-    setManagedStores(updatedWithMeta);
+      const nextRegistry = upsertStoreInRegistry(newTenant, {
+        ownerName: fullName,
+        ownerEmail: email,
+        ownerPhone: storeWhatsApp,
+        paymentStatus: 'confirmed',
+        isBlocked: false,
+      });
+      const updatedWithMeta = nextRegistry.map(rec =>
+        rec.tenant.id === newTenant.id
+          ? {
+              ...rec,
+              ownerBirthDate: birthDate || rec.ownerBirthDate,
+              planName: 'Acesso Livre (Isento)',
+              monthlyFee: 0,
+            }
+          : rec
+      );
+      localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(updatedWithMeta));
+      setManagedStores(updatedWithMeta);
+      setTenantMembers(prev => [...prev.filter(m => m.userId !== newUserId), newMember]);
+      localStorage.removeItem(PENDING_REGISTRATION_KEY);
+    } else {
+      // Cliente pagante: mantém apenas como pré-cadastro temporário até confirmar pagamento!
+      // Não registra em varejou_registered_accounts, varejou_user_tenants_*, GLOBAL_STORES_KEY ou tenantMembers.
+      localStorage.setItem(
+        PENDING_REGISTRATION_KEY,
+        JSON.stringify({
+          email,
+          password,
+          profile: newProfile,
+          tenant: newTenant,
+          member: newMember,
+          birthDate,
+        })
+      );
+    }
 
     setCurrentUser(newProfile);
     setUserTenants([newTenant]);
     setCurrentTenantId(newTenantId);
-    setTenantMembers(prev => [...prev.filter(m => m.userId !== newUserId), newMember]);
 
     setIsLoading(false);
     return { success: true };
@@ -1263,6 +1365,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await supabase.auth.signOut();
       } catch (e) {}
     }
+    const wasUnpaidPending =
+      currentUser &&
+      !currentUser.isPlatformAdmin &&
+      currentUser.paymentStatus !== 'confirmed' &&
+      !EXEMPT_FREE_EMAILS.includes((currentUser.email || '').toLowerCase());
+
+    if (wasUnpaidPending) {
+      localStorage.removeItem(PENDING_REGISTRATION_KEY);
+      localStorage.removeItem('raon_tenants');
+      localStorage.removeItem('raon_current_tenant_id');
+      setUserTenants([]);
+      setCurrentTenantId('');
+    }
+    setAdminPreviewTenantId(null);
+    try {
+      sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
+    } catch {}
     setCurrentUser(null);
   };
 
@@ -1404,10 +1523,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true, tenantId: newTenantId };
   };
 
+  const enterClientPreview = useCallback(
+    (tenantId?: string) => {
+      if (!currentUser?.isPlatformAdmin) return;
+      const merged = buildMergedGlobalStores();
+      setManagedStores(merged);
+      const targetId =
+        (tenantId && merged.some(m => m.tenant.id === tenantId) ? tenantId : undefined) ||
+        merged[0]?.tenant.id ||
+        ADMIN_PREVIEW_FALLBACK_TENANT.id;
+
+      setAdminPreviewTenantId(targetId);
+      setCurrentTenantId(targetId);
+      try {
+        sessionStorage.setItem(ADMIN_PREVIEW_KEY, targetId);
+      } catch {}
+    },
+    [currentUser]
+  );
+
+  const exitClientPreview = useCallback(() => {
+    setAdminPreviewTenantId(null);
+    try {
+      sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
+    } catch {}
+  }, []);
+
   const switchTenant = (tenantId: string) => {
-    const exists = userTenants.some(t => t.id === tenantId) || managedStores.some(m => m.tenant.id === tenantId);
+    const exists =
+      userTenants.some(t => t.id === tenantId) ||
+      managedStores.some(m => m.tenant.id === tenantId) ||
+      tenantId === ADMIN_PREVIEW_FALLBACK_TENANT.id;
     if (exists || currentUser?.isPlatformAdmin) {
-      if (currentUser?.isPlatformAdmin && !userTenants.some(t => t.id === tenantId)) {
+      if (currentUser?.isPlatformAdmin && isAdminPreviewingClient) {
+        setAdminPreviewTenantId(tenantId);
+        try {
+          sessionStorage.setItem(ADMIN_PREVIEW_KEY, tenantId);
+        } catch {}
+      } else if (currentUser?.isPlatformAdmin && !userTenants.some(t => t.id === tenantId)) {
         const merged = buildMergedGlobalStores();
         setUserTenants(merged.map(m => m.tenant));
       }
@@ -2131,6 +2284,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCurrentUser(updatedUser);
         localStorage.setItem('raon_user', JSON.stringify(updatedUser));
 
+        const pendingReg = safeParseJSON<any | null>(localStorage.getItem(PENDING_REGISTRATION_KEY), null);
+        if (pendingReg && (pendingReg.email || '').toLowerCase() === updatedUser.email.toLowerCase()) {
+          localStorage.setItem(
+            PENDING_REGISTRATION_KEY,
+            JSON.stringify({ ...pendingReg, profile: updatedUser })
+          );
+          return;
+        }
+
         const accounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
         if (accounts.length > 0) {
           localStorage.setItem(
@@ -2146,7 +2308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      if (currentTenant) {
+      if (currentTenant && currentUser?.paymentStatus === 'confirmed') {
         const currentList = buildMergedGlobalStores();
         const nextList = currentList.map(rec =>
           rec.tenant.id === currentTenant.id && !rec.isPaymentExempt
@@ -2160,7 +2322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [currentUser, currentTenant]
   );
 
-  const currentTenantMembers = tenantMembers.filter(m => m.tenantId === currentTenant?.id);
+  const currentTenantMembers = tenantMembers.filter(m => m.tenantId === effectiveCurrentTenant?.id);
 
   return (
     <AuthContext.Provider
@@ -2169,8 +2331,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isSandboxMode,
         currentUser,
-        currentTenant,
-        userTenants,
+        currentTenant: effectiveCurrentTenant,
+        userTenants: effectiveUserTenants,
         managedStores,
         adminFinancialEntries,
         adminSettings,
@@ -2178,12 +2340,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tenantMembers: currentTenantMembers,
         tenantSettings,
         isPlatformAdmin,
+        isAdminPreviewingClient,
+        adminPreviewTenantId,
         hasPaidAccess,
         isAccessBlocked,
         blockedReason,
         confirmPayment,
         updateSelectedPlan,
-        invitations: invitations.filter(i => i.tenantId === currentTenant?.id),
+        invitations: invitations.filter(i => i.tenantId === effectiveCurrentTenant?.id),
         login,
         register,
         logout,
@@ -2198,6 +2362,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         removeMember,
         toggleStoreBlock,
         refreshManagedStores,
+        enterClientPreview,
+        exitClientPreview,
         hasRole,
         setSandboxMode,
         adminCreateClient,

@@ -6,6 +6,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { Breadcrumbs } from './components/layout/Breadcrumbs';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
+import { AdminPreviewBar } from './components/layout/AdminPreviewBar';
 
 // Features
 import { LoginView } from './features/auth/LoginView';
@@ -51,6 +52,8 @@ function AppContent() {
     hasPaidAccess,
     isAccessBlocked,
     isPlatformAdmin,
+    isAdminPreviewingClient,
+    exitClientPreview,
   } = useAuth();
 
   // Navigation route
@@ -135,22 +138,23 @@ function AppContent() {
   }
 
   // Painel Exclusivo do Super Admin (agenciaraon@gmail.com) — sem PDV, roupas ou loja
-  if (isPlatformAdmin) {
+  // Quando em "Visão do Cliente", exibe todo o aplicativo completo com a barra superior de retorno.
+  if (isPlatformAdmin && !isAdminPreviewingClient) {
     return <SuperAdminShell />;
   }
 
-  // Bloqueio manual pelo Gestor Máximo (impede acesso até liberação)
-  if (isAccessBlocked) {
+  // Bloqueio manual pelo Gestor Máximo (impede acesso até liberação; nunca bloqueia Super Admin em preview)
+  if (isAccessBlocked && !isAdminPreviewingClient) {
     return <BlockedAccessView />;
   }
 
-  // Acesso Bloqueado antes de confirmar pagamento (exceto contas liberadas)
-  if (!hasPaidAccess) {
+  // Acesso Bloqueado antes de confirmar pagamento (exceto contas liberadas ou Super Admin em preview)
+  if (!hasPaidAccess && !isAdminPreviewingClient) {
     return <PaymentCheckoutView />;
   }
 
   // First access check: user has no company created yet
-  if (userTenants.length === 0) {
+  if (userTenants.length === 0 && !isAdminPreviewingClient) {
     return <OnboardingView onComplete={() => setCurrentRoute('overview')} />;
   }
 
@@ -181,6 +185,10 @@ function AppContent() {
       case 'team':
         return <TeamManagementView />;
       case 'raon_admin':
+        if (isPlatformAdmin && isAdminPreviewingClient) {
+          exitClientPreview();
+          return null;
+        }
         return <DashboardOverview onNavigate={setCurrentRoute} />;
       case 'support':
         return <SupportView />;
@@ -196,10 +204,19 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-[#F3F6FB] dark:bg-[#0B1225] text-slate-800 dark:text-slate-100 transition-colors duration-200">
+      {/* Barra persistente de retorno ao Super Admin (quando em Visão do Cliente) */}
+      <AdminPreviewBar />
+
       {/* Sidebar */}
       <Sidebar
         currentRoute={currentRoute}
-        onRouteChange={setCurrentRoute}
+        onRouteChange={route => {
+          if (route === 'raon_admin' && isPlatformAdmin && isAdminPreviewingClient) {
+            exitClientPreview();
+            return;
+          }
+          setCurrentRoute(route);
+        }}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
       />
@@ -208,14 +225,22 @@ function AppContent() {
       <Header
         collapsed={sidebarCollapsed}
         currentRoute={currentRoute}
-        onRouteChange={setCurrentRoute}
+        onRouteChange={route => {
+          if (route === 'raon_admin' && isPlatformAdmin && isAdminPreviewingClient) {
+            exitClientPreview();
+            return;
+          }
+          setCurrentRoute(route);
+        }}
         onOpenCreateTenant={() => setIsCreateTenantOpen(true)}
         onOpenSupabaseAssistant={() => setIsSupabaseSetupOpen(true)}
       />
 
       {/* Main Content Area */}
       <main 
-        className={`pt-32 pb-8 px-3.5 sm:px-6 md:pt-24 md:pb-12 md:px-8 transition-all duration-300 ease-in-out ${
+        className={`pb-8 px-3.5 sm:px-6 md:pb-12 md:px-8 transition-all duration-300 ease-in-out ${
+          isAdminPreviewingClient ? 'pt-[172px] md:pt-[140px]' : 'pt-32 md:pt-24'
+        } ${
           sidebarCollapsed ? 'md:ml-20' : 'md:ml-72'
         }`}
       >

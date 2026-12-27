@@ -53,7 +53,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  const { currentTenant, isPlatformAdmin, hasRole, logout } = useAuth();
+  const { currentTenant, isPlatformAdmin, isAdminPreviewingClient, hasRole, logout } = useAuth();
   const { clients } = useRetailData();
   const { theme, toggleTheme } = useTheme();
 
@@ -146,7 +146,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       {/* Fixed Top Tab Bar (Mobile Only) */}
       <nav
         aria-label="Navegação superior mobile"
-        className="fixed top-14 left-0 right-0 z-20 md:hidden bg-white/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 shadow-xs"
+        className={`fixed left-0 right-0 z-20 md:hidden bg-white/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 shadow-xs ${
+          isAdminPreviewingClient ? 'top-[100px]' : 'top-14'
+        }`}
       >
         <div className="grid grid-cols-5 items-center h-14 px-1">
           {primaryTabs.map(tab => {

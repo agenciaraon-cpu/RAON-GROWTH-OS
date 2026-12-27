@@ -31,7 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
     switchTenant, 
     logout, 
     currentMemberRole,
-    isPlatformAdmin 
+    isPlatformAdmin,
+    isAdminPreviewingClient,
   } = useAuth();
   
   const { theme, toggleTheme, colorThemeOption } = useTheme();
@@ -96,7 +97,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header 
-      className={`fixed top-0 left-0 right-0 z-30 h-14 md:h-18 transition-all duration-300 ease-in-out border-b flex items-center justify-between gap-2 px-3 sm:px-6 bg-[#FFFFFF]/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-slate-200 dark:border-slate-800/80 ${
+      className={`fixed left-0 right-0 z-30 h-14 md:h-18 transition-all duration-300 ease-in-out border-b flex items-center justify-between gap-2 px-3 sm:px-6 bg-[#FFFFFF]/95 dark:bg-[#0B1225]/95 backdrop-blur-md border-slate-200 dark:border-slate-800/80 ${
+        isAdminPreviewingClient ? 'top-11' : 'top-0'
+      } ${
         collapsed ? 'md:left-20' : 'md:left-72'
       }`}
     >
