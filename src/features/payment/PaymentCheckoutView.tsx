@@ -26,7 +26,6 @@ import {
   getPlanConfig,
   getPlanPrice,
   loadSelectedPlan,
-  VAREJOU_PLANS,
   VarejouPlanId,
 } from '../../lib/plans';
 
@@ -67,13 +66,11 @@ function isSafeBase64Png(raw: string | null | undefined): boolean {
 }
 
 export const PaymentCheckoutView: React.FC = () => {
-  const { currentUser, currentTenant, confirmPayment, updateSelectedPlan, logout } = useAuth();
+  const { currentUser, currentTenant, confirmPayment, logout } = useAuth();
 
   const initialPlan = loadSelectedPlan();
-  const [planId, setPlanId] = useState<VarejouPlanId>(currentUser?.planId || initialPlan.planId);
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>(
-    currentUser?.billingCycle || initialPlan.billingCycle
-  );
+  const planId: VarejouPlanId = currentUser?.planId || initialPlan.planId;
+  const billingCycle: BillingCycle = 'monthly';
 
   // Aba principal: Mercado Pago (Cartão, Pix ou Saldo) | Pix Direto (Manual)
   const [activeTab, setActiveTab] = useState<PaymentTab>('mercadopago');
@@ -121,18 +118,6 @@ export const PaymentCheckoutView: React.FC = () => {
   const activePlan = getPlanConfig(planId);
   const planPrice = getPlanPrice(planId, billingCycle);
   const formattedPrice = formatPlanPriceBRL(planPrice);
-
-  const handlePlanChange = (nextPlanId: VarejouPlanId, nextCycle: BillingCycle) => {
-    setPlanId(nextPlanId);
-    setBillingCycle(nextCycle);
-    updateSelectedPlan(nextPlanId, nextCycle);
-    // Limpa cobranças anteriores geradas para outro valor/plano
-    setMpCheckoutUrl(null);
-    setMpPix(null);
-    setPendingReturnPaymentId(null);
-    setMpError(null);
-    setMpStatusNote(null);
-  };
 
   const finalizeApprovedPayment = useCallback(
     async (method: 'pix' | 'cartao', txId: string) => {
@@ -314,7 +299,7 @@ export const PaymentCheckoutView: React.FC = () => {
 
   // 4. Gera o Payload EMV do Pix Manual
   useEffect(() => {
-    const txCode = `VAREJOU${planId.toUpperCase().slice(0, 3)}${billingCycle === 'yearly' ? 'A' : 'M'}`;
+    const txCode = `VAREJOU${planId.toUpperCase().slice(0, 3)}M`;
     const payload = generatePixPayload(
       selectedKeyOption.key,
       'RAON TECNOLOGIA',
@@ -501,8 +486,7 @@ export const PaymentCheckoutView: React.FC = () => {
               Acesso Liberado com Sucesso!
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              O pagamento de <strong className="font-mono">{formattedPrice}</strong> ({activePlan.name}{' '}
-              {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}) foi confirmado. Sua loja no <strong>Varejou</strong> está pronta para operar.
+              O pagamento de <strong className="font-mono">{formattedPrice}</strong> ({activePlan.name}) foi confirmado. Sua loja no <strong>Varejou</strong> está pronta para operar.
             </p>
           </div>
 
@@ -516,7 +500,7 @@ export const PaymentCheckoutView: React.FC = () => {
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
               <span>Plano:</span>
               <strong className="text-slate-800 dark:text-slate-200">
-                Plano {activePlan.name} ({billingCycle === 'yearly' ? 'Anual' : 'Mensal'})
+                {activePlan.name}
               </strong>
             </div>
             <div className="flex justify-between text-slate-500 dark:text-slate-400">
@@ -590,15 +574,13 @@ export const PaymentCheckoutView: React.FC = () => {
           </button>
         </div>
 
-        {/* Resumo e troca de plano */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-500/30 space-y-4">
+        {/* Resumo do Plano Único */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-500/30">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 text-xs font-bold uppercase tracking-wider">
                 <Sparkles className="w-4 h-4 shrink-0" />
-                <span>
-                  Plano {activePlan.name} — {billingCycle === 'yearly' ? 'Anual' : 'Mensal'}
-                </span>
+                <span>{activePlan.name}</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 {activePlan.tagline}
@@ -607,52 +589,14 @@ export const PaymentCheckoutView: React.FC = () => {
 
             <div className="text-left sm:text-right shrink-0">
               <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                Valor para ativação
+                Valor mensal
               </span>
               <div className="flex items-baseline gap-1">
                 <span className="text-2xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
                   {formattedPrice}
                 </span>
-                <span className="text-xs text-slate-400 font-medium">
-                  {billingCycle === 'yearly' ? '/ano' : '/mês'}
-                </span>
+                <span className="text-xs text-slate-400 font-medium">/mês</span>
               </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5">
-              {VAREJOU_PLANS.map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handlePlanChange(p.id, billingCycle)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                    planId === p.id
-                      ? 'bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 border-slate-900 dark:border-amber-500'
-                      : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="inline-flex items-center gap-1.5">
-              {(['monthly', 'yearly'] as BillingCycle[]).map(cycle => (
-                <button
-                  key={cycle}
-                  type="button"
-                  onClick={() => handlePlanChange(planId, cycle)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                    billingCycle === cycle
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  {cycle === 'monthly' ? 'Mensal' : 'Anual'}
-                </button>
-              ))}
             </div>
           </div>
         </div>

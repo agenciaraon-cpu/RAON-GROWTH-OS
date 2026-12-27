@@ -1,5 +1,5 @@
 // ==============================================================================
-// RAON System — Definições de Tipos TypeScript (Etapa 1)
+// Varejou — Definições de Tipos TypeScript
 // ==============================================================================
 
 export type RoleCode = 'owner' | 'manager' | 'cashier' | 'sales' | 'stock' | 'financial' | 'client';
@@ -15,8 +15,8 @@ export interface Profile {
   isPlatformAdmin?: boolean;
   accountRole?: 'admin' | 'client';
   paymentStatus?: 'pending' | 'confirmed';
-  planId?: 'starter' | 'essential';
-  billingCycle?: 'monthly' | 'yearly';
+  planId?: 'varejou';
+  billingCycle?: 'monthly';
   planPrice?: number;
   storeName?: string;
   storeColor?: string;

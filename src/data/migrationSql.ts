@@ -300,6 +300,6 @@ INSERT INTO public.roles (code, name, description) VALUES
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO public.plans (slug, name, price, billing_interval, limits, features, active) VALUES
-    ('plano_fixo_lucre', 'Plano Fixo Lucre+', 29.90, 'monthly', '{"max_users": 999, "max_products": 99999}', '["pdv", "estoque", "vendas", "crediario", "financeiro", "catalogo", "equipe", "todas_as_features"]', true)
-ON CONFLICT (slug) DO UPDATE SET price = 29.90, name = 'Plano Fixo Lucre+';
+    ('plano_fixo_varejou', 'Plano Varejou Mensal', 29.90, 'monthly', '{"max_users": 999, "max_products": 99999}', '["pdv", "estoque", "vendas", "crediario", "financeiro", "catalogo", "equipe", "todas_as_features"]', true)
+ON CONFLICT (slug) DO UPDATE SET price = 29.90, name = 'Plano Varejou Mensal';
 `;

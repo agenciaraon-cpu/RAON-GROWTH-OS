@@ -7,6 +7,7 @@ import {
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Product } from '../../types';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 interface StockMovementLog {
   id: string;
@@ -203,11 +204,11 @@ export const StockView: React.FC = () => {
         </td>
 
         <td className="py-3 px-4 font-mono text-slate-500">
-          R$ {p.costPrice.toFixed(2)}
+          {formatCurrencyBRL(p.costPrice)}
         </td>
 
         <td className="py-3 px-4 font-mono font-bold text-slate-800 dark:text-slate-200">
-          R$ {totalInvested.toFixed(2)}
+          {formatCurrencyBRL(totalInvested)}
         </td>
 
         <td className="py-3 px-4 font-mono font-extrabold text-sm">
@@ -319,7 +320,7 @@ export const StockView: React.FC = () => {
         <div className="p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Valor Investido (Custo)</span>
           <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1 font-mono">
-            R$ {metrics.totalStockCost.toFixed(2)}
+            {formatCurrencyBRL(metrics.totalStockCost)}
           </div>
           <span className="text-[11px] text-slate-500 mt-1 block">
             Patrimônio em mercadorias
@@ -329,10 +330,10 @@ export const StockView: React.FC = () => {
         <div className="p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Potencial de Venda</span>
           <div className="text-2xl font-extrabold text-app-primary mt-1 font-mono">
-            R$ {metrics.totalStockRetail.toFixed(2)}
+            {formatCurrencyBRL(metrics.totalStockRetail)}
           </div>
           <span className="text-[11px] text-emerald-500 mt-1 block font-medium">
-            Lucro potencial: R$ {(metrics.totalStockRetail - metrics.totalStockCost).toFixed(2)}
+            Lucro potencial: {formatCurrencyBRL(metrics.totalStockRetail - metrics.totalStockCost)}
           </span>
         </div>
 
@@ -474,7 +475,7 @@ export const StockView: React.FC = () => {
                       Peças: <strong className="text-slate-900 dark:text-white font-mono">{catUnits} un</strong>
                     </span>
                     <span className="text-slate-500 dark:text-slate-400">
-                      Investido: <strong className="text-emerald-600 dark:text-emerald-400 font-mono">R$ {catCost.toFixed(2)}</strong>
+                      Investido: <strong className="text-emerald-600 dark:text-emerald-400 font-mono">{formatCurrencyBRL(catCost)}</strong>
                     </span>
                   </div>
                 </div>

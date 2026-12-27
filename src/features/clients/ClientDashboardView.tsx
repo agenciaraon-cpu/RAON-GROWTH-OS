@@ -32,6 +32,7 @@ import {
 } from '../../lib/whatsapp';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import { compressImageFile, isValidImageFile } from '../../lib/imageUpload';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 interface ClientDashboardViewProps {
   client: Client;
@@ -161,7 +162,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
 
     if (fin.remainingDebt > 0 && amount > fin.remainingDebt) {
       setBaixaError(
-        `O valor informado (R$ ${amount.toFixed(2)}) é maior que o saldo restante de R$ ${fin.remainingDebt.toFixed(2)}. Use o botão "Quitar Tudo" para fechar exatamente o restante.`
+        `O valor informado (${formatCurrencyBRL(amount)}) é maior que o saldo restante de ${formatCurrencyBRL(fin.remainingDebt)}. Use o botão "Quitar Tudo" para fechar exatamente o restante.`
       );
       return;
     }
@@ -173,7 +174,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
 
     setBaixaAmount('');
     setBaixaNote('');
-    setBaixaFeedback(`Baixa de R$ ${amount.toFixed(2)} registrada! Painel do cliente atualizado.`);
+    setBaixaFeedback(`Baixa de ${formatCurrencyBRL(amount)} registrada! Painel do cliente atualizado.`);
     setTimeout(() => setBaixaFeedback(null), 5000);
   };
 
@@ -197,7 +198,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
 
     setNewDebtAmount('');
     setNewDebtNote('');
-    setDebtFeedback(`Débito de R$ ${amount.toFixed(2)} adicionado ao saldo do cliente.`);
+    setDebtFeedback(`Débito de ${formatCurrencyBRL(amount)} adicionado ao saldo do cliente.`);
     setTimeout(() => setDebtFeedback(null), 5000);
   };
 
@@ -396,7 +397,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
 
               {fin.remainingDebt > 0 ? (
                 <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/30 text-amber-300 text-[10px] font-bold">
-                  Saldo em Aberto: R$ {fin.remainingDebt.toFixed(2)}
+                  Saldo em Aberto: {formatCurrencyBRL(fin.remainingDebt)}
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1">
@@ -433,7 +434,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h1 className="text-2xl sm:text-3xl font-black text-white">{client.name}</h1>
               <span className="text-xs text-slate-400 font-mono">
-                Limite: R$ {client.creditLimit.toFixed(2)} • Disponível: R$ {availableLimit.toFixed(2)}
+                Limite: {formatCurrencyBRL(client.creditLimit)} • Disponível: {formatCurrencyBRL(availableLimit)}
               </span>
             </div>
 
@@ -490,7 +491,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
             </div>
           </div>
           <div className="text-xl sm:text-3xl font-black font-mono text-slate-900 dark:text-white mt-2">
-            R$ {fin.totalDebt.toFixed(2)}
+            {formatCurrencyBRL(fin.totalDebt)}
           </div>
           <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
             Débitos e compras no crediário
@@ -507,7 +508,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
             </div>
           </div>
           <div className="text-xl sm:text-3xl font-black font-mono text-emerald-600 dark:text-emerald-400 mt-2">
-            R$ {fin.totalPaid.toFixed(2)}
+            {formatCurrencyBRL(fin.totalPaid)}
           </div>
           <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
             Total acumulado de baixas confirmadas
@@ -548,7 +549,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                 : 'text-emerald-600 dark:text-emerald-400'
             }`}
           >
-            R$ {fin.remainingDebt.toFixed(2)}
+            {formatCurrencyBRL(fin.remainingDebt)}
           </div>
           <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
             {fin.remainingDebt > 0
@@ -567,7 +568,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
             </div>
           </div>
           <div className="text-xl sm:text-3xl font-black font-mono text-slate-900 dark:text-white mt-2">
-            R$ {totalPdvSpent.toFixed(2)}
+            {formatCurrencyBRL(totalPdvSpent)}
           </div>
           <p className="text-[10px] sm:text-[11px] text-slate-400 mt-1">
             {clientSales.length} {clientSales.length === 1 ? 'compra realizada' : 'compras realizadas'} na loja
@@ -583,7 +584,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
               Progresso de Quitação do Cliente
             </span>
             <span className="font-mono font-extrabold text-app-primary">
-              {fin.paidPercent}% pago (R$ {fin.totalPaid.toFixed(2)} de R$ {fin.totalDebt.toFixed(2)})
+              {fin.paidPercent}% pago ({formatCurrencyBRL(fin.totalPaid)} de {formatCurrencyBRL(fin.totalDebt)})
             </span>
           </div>
           <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -756,10 +757,10 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                 </span>
                 <div className="flex items-center gap-3 font-mono font-bold">
                   <span className="text-emerald-600 dark:text-emerald-400">
-                    Já Pago: R$ {previewNextPaid.toFixed(2)}
+                    Já Pago: {formatCurrencyBRL(previewNextPaid)}
                   </span>
                   <span className="text-amber-500">
-                    Restará: R$ {previewNextRemaining.toFixed(2)}
+                    Restará: {formatCurrencyBRL(previewNextRemaining)}
                   </span>
                 </div>
               </div>
@@ -942,7 +943,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                           isPayment ? 'text-emerald-500' : 'text-amber-500'
                         }`}
                       >
-                        {isPayment ? '- ' : '+ '}R$ {tx.amount.toFixed(2)}
+                        {isPayment ? '- ' : '+ '}{formatCurrencyBRL(tx.amount)}
                       </span>
                       <span className="block text-[10px] text-slate-400 font-sans">
                         {isPayment ? 'Baixa / Pago' : 'Débito Lançado'}
@@ -982,7 +983,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
 
                 <div className="text-right font-mono">
                   <span className="text-sm font-black text-slate-900 dark:text-white">
-                    R$ {sale.total.toFixed(2)}
+                    {formatCurrencyBRL(sale.total)}
                   </span>
                 </div>
               </div>

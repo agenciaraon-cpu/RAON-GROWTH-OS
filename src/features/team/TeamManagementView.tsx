@@ -71,6 +71,7 @@ export const TeamManagementView: React.FC = () => {
   // Feedback messages
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<TenantMember | null>(null);
 
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,9 +115,10 @@ export const TeamManagementView: React.FC = () => {
     }
   };
 
-  const handleRemove = async (memberId: string, name: string) => {
-    if (!confirm(`Deseja realmente remover o colaborador "${name}" desta empresa?`)) return;
-
+  const confirmRemoveMember = async () => {
+    if (!removeTarget) return;
+    const { id: memberId, userName: name } = removeTarget;
+    setRemoveTarget(null);
     setFeedback(null);
     const res = await removeMember(memberId);
     if (res.success) {
@@ -137,7 +139,7 @@ export const TeamManagementView: React.FC = () => {
               SEGURANÇA & ACESSOS
             </span>
             <span className="text-xs text-slate-400">
-              Multi-Tenant RBAC
+              Controle por Função
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-1.5">
@@ -281,7 +283,7 @@ export const TeamManagementView: React.FC = () => {
                           </button>
 
                           <button
-                            onClick={() => handleRemove(member.id, member.userName)}
+                            onClick={() => setRemoveTarget(member)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
                             title="Remover colaborador"
                           >
@@ -346,7 +348,7 @@ export const TeamManagementView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Papel de Acesso no RAON System *
+                  Papel de Acesso no Varejou *
                 </label>
                 <select
                   value={inviteRole}
@@ -454,6 +456,42 @@ export const TeamManagementView: React.FC = () => {
                   Confirmar Alteração
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal: Confirmar remoção de colaborador */}
+      {removeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-sm bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-red-500/15 text-red-500 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Remover Colaborador
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Deseja realmente remover <strong>{removeTarget.userName}</strong> desta loja?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmRemoveMember}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Sim, Remover
+              </button>
             </div>
           </div>
         </div>

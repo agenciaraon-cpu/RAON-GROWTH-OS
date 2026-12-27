@@ -1,28 +1,18 @@
 import crypto from 'crypto';
 
-export type ServerPlanId = 'starter' | 'essential';
-export type ServerBillingCycle = 'monthly' | 'yearly';
+export type ServerPlanId = 'varejou';
+export type ServerBillingCycle = 'monthly';
 
 interface CanonicalPlan {
   id: ServerPlanId;
   name: string;
   monthlyPrice: number;
-  yearlyPrice: number;
 }
 
-const CANONICAL_PLANS: Record<ServerPlanId, CanonicalPlan> = {
-  starter: {
-    id: 'starter',
-    name: 'Starter',
-    monthlyPrice: 1.9,
-    yearlyPrice: 290.0,
-  },
-  essential: {
-    id: 'essential',
-    name: 'Essential',
-    monthlyPrice: 49.9,
-    yearlyPrice: 490.0,
-  },
+const SINGLE_PLAN: CanonicalPlan = {
+  id: 'varejou',
+  name: 'Varejou Mensal',
+  monthlyPrice: 29.9,
 };
 
 const MERCADOPAGO_API_BASE = 'https://api.mercadopago.com';
@@ -48,25 +38,19 @@ function getAccessToken(): string {
   return token;
 }
 
-export function resolvePlanPricing(planIdRaw: unknown, billingCycleRaw: unknown): {
+export function resolvePlanPricing(_planIdRaw: unknown, _billingCycleRaw: unknown): {
   planId: ServerPlanId;
   billingCycle: ServerBillingCycle;
   amount: number;
   title: string;
   description: string;
 } {
-  const planId: ServerPlanId = planIdRaw === 'essential' ? 'essential' : 'starter';
-  const billingCycle: ServerBillingCycle = billingCycleRaw === 'yearly' ? 'yearly' : 'monthly';
-  const plan = CANONICAL_PLANS[planId];
-  const amount = billingCycle === 'yearly' ? plan.yearlyPrice : plan.monthlyPrice;
-  const cycleLabel = billingCycle === 'yearly' ? 'Anual' : 'Mensal';
-
   return {
-    planId,
-    billingCycle,
-    amount,
-    title: `Varejou — Plano ${plan.name} (${cycleLabel})`,
-    description: `Assinatura ${cycleLabel.toLowerCase()} do sistema Varejou (${plan.name})`,
+    planId: SINGLE_PLAN.id,
+    billingCycle: 'monthly',
+    amount: SINGLE_PLAN.monthlyPrice,
+    title: 'Varejou — Plano Mensal',
+    description: 'Assinatura mensal do sistema Varejou (R$ 29,90/mês)',
   };
 }
 
@@ -368,8 +352,8 @@ export async function getMercadoPagoPaymentStatus(
     transactionAmount: Number(data?.transaction_amount || 0),
     paymentMethodId: data?.payment_method_id ? String(data.payment_method_id) : null,
     dateApproved: data?.date_approved ? String(data.date_approved) : null,
-    planId: metaPlan === 'essential' ? 'essential' : metaPlan === 'starter' ? 'starter' : null,
-    billingCycle: metaCycle === 'yearly' ? 'yearly' : metaCycle === 'monthly' ? 'monthly' : null,
+    planId: 'varejou',
+    billingCycle: 'monthly',
   };
 }
 

@@ -115,46 +115,36 @@ export const LoginView: React.FC<LoginViewProps> = ({
             Mais vendas, controle total e máxima rentabilidade na sua loja.
           </h1>
 
-          {/* Seção: Conhecer Planos (Starter, Essential e Loja Personalizada) */}
+          {/* Seção: Plano Único R$ 29,90/mês e Loja Personalizada */}
           <div className="p-5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md text-left space-y-4 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                  Planos Varejou
+                  Plano Único Varejou
                 </span>
               </div>
-              <span className="text-[11px] text-slate-300">Mensal ou Anual</span>
+              <span className="text-[11px] text-slate-300">Sem fidelidade</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <p className="text-xs font-extrabold text-white">Starter</p>
-                <p className="text-sm font-black font-mono tabular-nums text-amber-300 mt-0.5">
-                  R$ 1,90<span className="text-[10px] font-normal text-slate-300">/mês</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+              <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/50">
+                <p className="text-xs font-extrabold text-white">Acesso Completo</p>
+                <p className="text-lg font-black font-mono tabular-nums text-amber-400 mt-0.5">
+                  R$ 29,90<span className="text-[11px] font-normal text-slate-200">/mês</span>
                 </p>
-                <p className="text-[10px] text-slate-300 mt-0.5 font-mono tabular-nums">
-                  ou R$ 290/ano
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/50">
-                <p className="text-xs font-extrabold text-white">Essential</p>
-                <p className="text-sm font-black font-mono tabular-nums text-amber-400 mt-0.5">
-                  R$ 49,90<span className="text-[10px] font-normal text-slate-200">/mês</span>
-                </p>
-                <p className="text-[10px] text-amber-200 mt-0.5 font-mono tabular-nums">
-                  ou R$ 490/ano
+                <p className="text-[10px] text-amber-200 mt-0.5">
+                  PDV, estoque, clientes e recebimentos
                 </p>
               </div>
 
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30">
-                <p className="text-xs font-extrabold text-white">Personalizada</p>
-                <p className="text-xs font-bold text-emerald-300 mt-1">
+              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30">
+                <p className="text-xs font-extrabold text-white">Loja Personalizada</p>
+                <p className="text-xs font-bold text-emerald-300 mt-1.5">
                   Sua marca & cores
                 </p>
-                <p className="text-[10px] text-slate-300 mt-0.5">
-                  Falar com a equipe
+                <p className="text-[10px] text-slate-300 mt-1">
+                  Falar com a equipe sob medida
                 </p>
               </div>
             </div>
@@ -164,7 +154,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               onClick={() => setIsPlansModalOpen(true)}
               className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:via-orange-400 hover:to-amber-500 text-slate-950 font-black text-sm sm:text-base shadow-xl shadow-amber-500/20 transition flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Conhecer Planos</span>
+              <span>Ver Tudo Incluso • R$ 29,90/mês</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

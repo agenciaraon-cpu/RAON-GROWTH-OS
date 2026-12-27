@@ -48,7 +48,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   const [storeName, setStoreName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
-  const [password, setPassword] = useState('12345678');
+  const [password, setPassword] = useState('');
   const [segment, setSegment] = useState('Moda & Varejo Comercial');
   const [ownerBirthDate, setOwnerBirthDate] = useState('');
   const [monthlyFee, setMonthlyFee] = useState(String(defaultMonthlyFee));
@@ -81,7 +81,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setStoreName('');
       setOwnerEmail('');
       setOwnerPhone('');
-      setPassword('12345678');
+      setPassword('');
       setSegment('Moda & Varejo Comercial');
       setOwnerBirthDate('');
       setMonthlyFee(String(defaultMonthlyFee));
@@ -123,12 +123,15 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       if (!res.success) return setError(res.error || 'Não foi possível salvar.');
       onClose();
     } else {
+      if (password.trim().length < 6) {
+        return setError('Defina uma senha inicial com pelo menos 6 caracteres.');
+      }
       const res = onCreate({
         ownerName: ownerName.trim(),
         storeName: storeName.trim(),
         ownerEmail: ownerEmail.trim().toLowerCase(),
         ownerPhone: ownerPhone.trim(),
-        password: password.trim() || '12345678',
+        password: password.trim(),
         segment: segment.trim() || 'Moda & Varejo Comercial',
         ownerBirthDate: ownerBirthDate || undefined,
         monthlyFee: parsedFee,
@@ -263,13 +266,16 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
             {!editingRecord && (
               <div className="sm:col-span-2">
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Senha Inicial de Acesso
+                  Senha Inicial de Acesso *
                 </label>
                 <input
-                  type="text"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="12345678"
+                  placeholder="Mínimo 6 caracteres"
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-mono focus:border-blue-500 outline-hidden"
                 />
               </div>

@@ -396,7 +396,7 @@ export const ProfileView: React.FC = () => {
           <div className="flex items-center gap-2 mb-2">
             <Palette className="w-4 h-4 text-app-primary" />
             <span className="text-xs font-bold text-slate-900 dark:text-white">
-              Cores do Lucre+ (Personalização do seu usuário)
+              Cores do Varejou (Personalização do seu usuário)
             </span>
           </div>
           <p className="text-xs text-slate-400 mb-3">

@@ -6,6 +6,7 @@ import {
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Sale, AppNavigationRoute } from '../../types';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 interface SalesHistoryViewProps {
   onNavigate?: (route: AppNavigationRoute) => void;
@@ -51,7 +52,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/10 text-right">
             <span className="text-[10px] text-slate-400 block uppercase">Faturamento Total</span>
             <span className="text-lg font-black text-emerald-400 font-mono">
-              R$ {totalRevenue.toFixed(2)}
+              {formatCurrencyBRL(totalRevenue)}
             </span>
           </div>
         </div>
@@ -92,7 +93,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
               </div>
               <div className="text-right">
                 <span className="font-mono font-black text-base text-app-primary block">
-                  R$ {s.total.toFixed(2)}
+                  {formatCurrencyBRL(s.total)}
                 </span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 uppercase text-slate-700 dark:text-slate-300">
                   {s.paymentMethod.replace('_', ' ')}
@@ -164,7 +165,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
                   </td>
 
                   <td className="py-3 px-4 font-mono font-black text-sm text-app-primary">
-                    R$ {s.total.toFixed(2)}
+                    {formatCurrencyBRL(s.total)}
                   </td>
 
                   <td className="py-3 px-4 text-right">
@@ -212,7 +213,7 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
                 {selectedSale.items.map((item, idx) => (
                   <div key={idx} className="flex justify-between text-[11px]">
                     <span className="truncate max-w-[170px]">{item.quantity}x {item.productName}</span>
-                    <span>R$ {item.subtotal.toFixed(2)}</span>
+                    <span>{formatCurrencyBRL(item.subtotal)}</span>
                   </div>
                 ))}
               </div>
@@ -220,17 +221,17 @@ export const SalesHistoryView: React.FC<SalesHistoryViewProps> = ({ onNavigate }
               <div className="border-t border-dashed border-slate-300 dark:border-slate-700 pt-2 space-y-1">
                 <div className="flex justify-between text-slate-500 text-[11px]">
                   <span>Subtotal:</span>
-                  <span>R$ {selectedSale.subtotal.toFixed(2)}</span>
+                  <span>{formatCurrencyBRL(selectedSale.subtotal)}</span>
                 </div>
                 {selectedSale.discount > 0 && (
                   <div className="flex justify-between text-emerald-500 text-[11px]">
                     <span>Desconto:</span>
-                    <span>- R$ {selectedSale.discount.toFixed(2)}</span>
+                    <span>- {formatCurrencyBRL(selectedSale.discount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-slate-900 dark:text-white text-sm pt-1 border-t border-slate-200 dark:border-slate-800">
                   <span>TOTAL PAGO:</span>
-                  <span className="text-app-primary">R$ {selectedSale.total.toFixed(2)}</span>
+                  <span className="text-app-primary">{formatCurrencyBRL(selectedSale.total)}</span>
                 </div>
                 <div className="flex justify-between text-[10px] text-slate-400 pt-1">
                   <span>Pagamento:</span>

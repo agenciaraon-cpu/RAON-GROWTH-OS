@@ -1,9 +1,8 @@
 import React from 'react';
 import { 
   LayoutDashboard, ShoppingCart, ShoppingBag, Package, 
-  Boxes, Users, CreditCard, DollarSign, Wallet, 
-  Receipt, ClipboardList, Globe, 
-  UserCheck, BarChart3, Settings, User, ShieldAlert, 
+  Boxes, Users, CreditCard, DollarSign, 
+  UserCheck, Settings, User, ShieldAlert, 
   HelpCircle, ChevronLeft, ChevronRight, Store, Cake
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
@@ -79,10 +78,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'GESTÃO & CONTROLE',
       items: [
         { id: 'receivables', label: 'Contas a Receber', icon: DollarSign },
-        { id: 'finance', label: 'Financeiro', icon: Wallet, badge: 'Etapa 2', badgeType: 'soon' },
-        { id: 'expenses', label: 'Despesas', icon: Receipt, badge: 'Etapa 2', badgeType: 'soon' },
-        { id: 'inventory', label: 'Inventário Físico', icon: ClipboardList, badge: 'Etapa 2', badgeType: 'soon' },
-        { id: 'online_catalog', label: 'Catálogo Online', icon: Globe, badge: 'Etapa 2', badgeType: 'soon' },
       ],
     },
     {
@@ -100,7 +95,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Settings, 
           requiredRoles: ['owner', 'manager'] 
         },
-        { id: 'reports', label: 'Relatórios', icon: BarChart3, badge: 'Etapa 2', badgeType: 'soon' },
       ],
     },
     {
@@ -267,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               Varejou • v1.0.0
             </span>
             <span className="text-[9px] text-[#17B897] font-semibold">
-              Ambiente Seguro • PostgreSQL
+              Ambiente Seguro • Seus dados protegidos
             </span>
           </div>
         ) : (

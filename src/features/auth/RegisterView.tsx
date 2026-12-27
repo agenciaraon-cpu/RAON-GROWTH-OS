@@ -128,8 +128,11 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
 
           <div className="flex items-center gap-3 mb-2">
             <img 
-              src="/assets/aistudio/logovarejo_0f870eab.png" 
+              src="/logovarejo.png" 
               alt="Varejou" 
+              onError={e => {
+                (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+              }}
               className="w-12 h-12 object-contain rounded-xl shrink-0 filter drop-shadow-sm" 
             />
             <div>
@@ -142,20 +145,20 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
             </div>
           </div>
 
-          {/* Destaque do Plano Selecionado (Starter / Essential) */}
+          {/* Destaque do Plano Único Mensal */}
           <div className="mt-3 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
               <div className="min-w-0">
                 <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
-                  Plano {activePlanConfig.name} — {activePlan.billingCycle === 'yearly' ? 'Anual' : 'Mensal'}
+                  {activePlanConfig.name} — Acesso Completo
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsPlansModalOpen(true)}
                   className="text-[11px] font-bold text-[#345CF3] hover:underline cursor-pointer"
                 >
-                  Trocar plano
+                  Ver o que está incluso
                 </button>
               </div>
             </div>
@@ -163,9 +166,7 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
               <span className="text-base font-extrabold text-amber-500 font-mono tabular-nums block">
                 {formatPlanPriceBRL(activePlanPrice)}
               </span>
-              <span className="text-[9px] text-slate-400">
-                {activePlan.billingCycle === 'yearly' ? '/ano' : '/mês'}
-              </span>
+              <span className="text-[9px] text-slate-400">/mês</span>
             </div>
           </div>
         </div>

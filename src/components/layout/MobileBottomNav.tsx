@@ -20,11 +20,6 @@ import {
   Sun,
   Moon,
   LogOut,
-  Wallet,
-  Receipt,
-  ClipboardList,
-  Globe,
-  BarChart3,
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -122,16 +117,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           badgeTone: 'warning',
           adminOnly: true,
         },
-      ],
-    },
-    {
-      title: 'Próximos Módulos',
-      items: [
-        { id: 'finance', label: 'Financeiro', icon: Wallet, badge: 'Etapa 2', badgeTone: 'soon' },
-        { id: 'expenses', label: 'Despesas', icon: Receipt, badge: 'Etapa 2', badgeTone: 'soon' },
-        { id: 'inventory', label: 'Inventário', icon: ClipboardList, badge: 'Etapa 2', badgeTone: 'soon' },
-        { id: 'online_catalog', label: 'Catálogo Online', icon: Globe, badge: 'Etapa 2', badgeTone: 'soon' },
-        { id: 'reports', label: 'Relatórios', icon: BarChart3, badge: 'Etapa 2', badgeTone: 'soon' },
       ],
     },
   ];

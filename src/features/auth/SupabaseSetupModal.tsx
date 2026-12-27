@@ -48,7 +48,7 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({
       setTestResult({
         success: true,
         latencyMs: res.latencyMs,
-        message: `Conexão estabelecida com sucesso com o Supabase! Latência: ${res.latencyMs}ms. O Lucre+ está sincronizado.`,
+        message: `Conexão estabelecida com sucesso com o Supabase! Latência: ${res.latencyMs}ms. O Varejou está sincronizado.`,
       });
       setTimeout(() => {
         window.location.reload();
@@ -107,7 +107,7 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Lucre+ • PostgreSQL, Supabase Auth e Row Level Security (RLS)
+                Varejou • PostgreSQL, Supabase Auth e Row Level Security (RLS)
               </p>
             </div>
           </div>

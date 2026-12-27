@@ -7,15 +7,7 @@ import {
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { Product } from '../../types';
-
-const SAMPLE_CLOTHING_IMAGES = [
-  { label: 'Vestido Canelado', url: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?w=400&auto=format&fit=crop&q=80' },
-  { label: 'Camisa Masculina', url: 'https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?w=400&auto=format&fit=crop&q=80' },
-  { label: 'Calça Jeans Skinny', url: 'https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=400&auto=format&fit=crop&q=80' },
-  { label: 'Tênis Casual', url: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?w=400&auto=format&fit=crop&q=80' },
-  { label: 'Bolsa Couro', url: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=400&auto=format&fit=crop&q=80' },
-  { label: 'Blusa Feminina', url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?w=400&auto=format&fit=crop&q=80' },
-];
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 /**
  * Redimensiona e comprime imagem selecionada do aparelho/computador
@@ -73,18 +65,19 @@ export const ProductsView: React.FC = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
 
   // Form State
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [barcode, setBarcode] = useState('');
   const [category, setCategory] = useState('Vestuário');
-  const [size, setSize] = useState('M');
-  const [color, setColor] = useState('Preto');
+  const [size, setSize] = useState('');
+  const [color, setColor] = useState('');
   const [costPrice, setCostPrice] = useState('');
   const [salePrice, setSalePrice] = useState('');
-  const [currentStock, setCurrentStock] = useState('10');
-  const [minStock, setMinStock] = useState('3');
+  const [currentStock, setCurrentStock] = useState('');
+  const [minStock, setMinStock] = useState('');
 
   // Até 2 imagens (Carregamento Manual da Galeria + Link opcional)
   const [slot1Image, setSlot1Image] = useState('');
@@ -102,15 +95,15 @@ export const ProductsView: React.FC = () => {
   const openNewProductModal = () => {
     setEditingProduct(null);
     setName('');
-    setSku(`REF-${Math.floor(1000 + Math.random() * 9000)}`);
-    setBarcode(`789${Math.floor(1000000000 + Math.random() * 9000000000)}`);
+    setSku('');
+    setBarcode('');
     setCategory('Vestuário');
-    setSize('M');
-    setColor('Preto');
-    setCostPrice('40.00');
-    setSalePrice('89.90');
-    setCurrentStock('12');
-    setMinStock('3');
+    setSize('');
+    setColor('');
+    setCostPrice('');
+    setSalePrice('');
+    setCurrentStock('');
+    setMinStock('');
     setSlot1Image('');
     setSlot2Image('');
     setLinkInputSlot(null);
@@ -197,16 +190,6 @@ export const ProductsView: React.FC = () => {
     const temp = slot1Image;
     setSlot1Image(slot2Image);
     setSlot2Image(temp);
-  };
-
-  const handleApplyQuickSuggestion = (url: string) => {
-    if (!slot1Image) {
-      setSlot1Image(url);
-    } else if (!slot2Image) {
-      setSlot2Image(url);
-    } else {
-      setSlot1Image(url);
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -383,7 +366,7 @@ export const ProductsView: React.FC = () => {
 
                 <div className="text-right shrink-0">
                   <span className="text-sm font-black text-app-primary font-mono block">
-                    R$ {p.salePrice.toFixed(2)}
+                    {formatCurrencyBRL(p.salePrice)}
                   </span>
                   <span className="text-[10px] text-emerald-500 font-bold">
                     +{margin}%
@@ -423,11 +406,7 @@ export const ProductsView: React.FC = () => {
                     <span>Editar</span>
                   </button>
                   <button
-                    onClick={() => {
-                      if (confirm(`Deseja realmente excluir "${p.name}"?`)) {
-                        deleteProduct(p.id);
-                      }
-                    }}
+                    onClick={() => setDeleteTarget(p)}
                     className="min-w-[38px] min-h-[38px] rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center cursor-pointer"
                     title="Excluir"
                   >
@@ -515,12 +494,12 @@ export const ProductsView: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4 font-mono text-slate-500">
-                      R$ {p.costPrice.toFixed(2)}
+                      {formatCurrencyBRL(p.costPrice)}
                     </td>
 
                     <td className="py-3 px-4">
                       <span className="font-bold text-slate-900 dark:text-white font-mono block">
-                        R$ {p.salePrice.toFixed(2)}
+                        {formatCurrencyBRL(p.salePrice)}
                       </span>
                       <span className="text-[10px] text-emerald-500 font-bold">
                         +{margin}% margem
@@ -570,11 +549,7 @@ export const ProductsView: React.FC = () => {
                         </button>
 
                         <button
-                          onClick={() => {
-                            if (confirm(`Deseja realmente excluir "${p.name}"?`)) {
-                              deleteProduct(p.id);
-                            }
-                          }}
+                          onClick={() => setDeleteTarget(p)}
                           className="p-1.5 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
                           title="Excluir Produto"
                         >
@@ -827,29 +802,6 @@ export const ProductsView: React.FC = () => {
                   })}
                 </div>
 
-                {/* Sugestões rápidas */}
-                <div className="pt-1">
-                  <span className="text-[10px] text-slate-400 block mb-1.5">
-                    Ou preencha com uma imagem de exemplo rápida:
-                  </span>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {SAMPLE_CLOTHING_IMAGES.map((sample, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => handleApplyQuickSuggestion(sample.url)}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] shrink-0 transition cursor-pointer ${
-                          slot1Image === sample.url || slot2Image === sample.url
-                            ? 'border-app-primary bg-app-light text-app-primary font-bold'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0E172E] text-slate-500'
-                        }`}
-                      >
-                        <img src={sample.url} alt={sample.label} className="w-4 h-4 rounded object-cover" />
-                        <span>{sample.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
 
               <div>
@@ -894,6 +846,7 @@ export const ProductsView: React.FC = () => {
                     onChange={e => setSize(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-hidden focus:border-app-primary"
                   >
+                    <option value="">Selecionar (opcional)</option>
                     <option value="PP">PP</option>
                     <option value="P">P</option>
                     <option value="M">M</option>
@@ -960,7 +913,7 @@ export const ProductsView: React.FC = () => {
                   <input
                     type="number"
                     step="0.01"
-                    placeholder="0.00"
+                    placeholder="0,00"
                     value={costPrice}
                     onChange={e => setCostPrice(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold"
@@ -975,7 +928,7 @@ export const ProductsView: React.FC = () => {
                     type="number"
                     step="0.01"
                     required
-                    placeholder="0.00"
+                    placeholder="0,00"
                     value={salePrice}
                     onChange={e => setSalePrice(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-app-primary"
@@ -1036,6 +989,40 @@ export const ProductsView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal de confirmação de exclusão */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Excluir produto?
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Tem certeza que deseja remover <strong>{deleteTarget.name}</strong> do catálogo?
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await deleteProduct(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Excluir
+              </button>
+            </div>
           </div>
         </div>
       )}

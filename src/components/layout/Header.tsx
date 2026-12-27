@@ -75,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
     {
       id: '1',
       title: 'Bem-vindo ao Varejou',
-      description: 'Sua loja está ativa no ambiente seguro com isolamento multiempresa.',
+      description: 'Sua loja está pronta para cadastrar produtos, clientes e registrar vendas.',
       time: 'Hoje',
       type: 'success',
     },
@@ -107,8 +107,11 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0 max-w-xl">
         <div className={`flex items-center gap-2 shrink-0 ${collapsed ? 'flex' : 'md:hidden'}`}>
           <img 
-            src="/assets/aistudio/logovarejo_0f870eab.png" 
+            src="/logovarejo.png" 
             alt="Varejou" 
+            onError={e => {
+              (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+            }}
             className="h-7 sm:h-8 w-auto object-contain"
           />
         </div>

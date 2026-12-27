@@ -33,6 +33,7 @@ import { StockView } from './features/stock/StockView';
 import { ClientsView } from './features/clients/ClientsView';
 import { BirthdaysView } from './features/clients/BirthdaysView';
 import { SalesHistoryView } from './features/sales/SalesHistoryView';
+import { ReceivablesView } from './features/receivables/ReceivablesView';
 
 import { AppNavigationRoute } from './types';
 import {
@@ -82,8 +83,11 @@ function AppContent() {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F3F6FB] dark:bg-[#0B1225] text-slate-800 dark:text-slate-100">
         <img 
-          src="/assets/aistudio/logovarejo_0f870eab.png" 
+          src="/logovarejo.png" 
           alt="Varejou" 
+          onError={e => {
+            (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+          }}
           className="w-16 h-16 object-contain animate-pulse mb-4 filter drop-shadow-xl" 
         />
         <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -172,7 +176,7 @@ function AppContent() {
       case 'sales':
         return <SalesHistoryView onNavigate={setCurrentRoute} />;
       case 'receivables':
-        return <SalesHistoryView onNavigate={setCurrentRoute} />;
+        return <ReceivablesView />;
       case 'clients':
       case 'credit':
         return <ClientsView />;

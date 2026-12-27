@@ -14,6 +14,7 @@ import {
   formatCPF, 
   formatPhoneBR 
 } from '../../lib/birthdays';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 interface PosViewProps {
   onNavigate?: (route: AppNavigationRoute) => void;
@@ -84,7 +85,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   // Cart operations
   const addToCart = (product: Product) => {
     if (product.currentStock <= 0) {
-      alert(`O produto "${product.name}" está sem estoque no momento.`);
+      setCartError(`O produto "${product.name}" está sem estoque no momento.`);
       return;
     }
 
@@ -93,7 +94,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       const existing = prev.find(item => item.productId === product.id);
       if (existing) {
         if (existing.quantity >= product.currentStock) {
-          alert(`Estoque máximo disponível atingido (${product.currentStock} un).`);
+          setCartError(`Estoque máximo disponível atingido (${product.currentStock} un).`);
           return prev;
         }
         return prev.map(item => 
@@ -125,9 +126,10 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
           const newQty = item.quantity + delta;
           if (newQty <= 0) return null;
           if (product && newQty > product.currentStock) {
-            alert(`Estoque máximo (${product.currentStock} un) atingido.`);
+            setCartError(`Estoque máximo (${product.currentStock} un) atingido.`);
             return item;
           }
+          setCartError(null);
           return { ...item, quantity: newQty, subtotal: newQty * item.unitPrice };
         }
         return item;
@@ -395,7 +397,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                     <div>
                       <span className="text-[10px] text-slate-400 block">Preço</span>
                       <span className="text-sm font-black text-app-primary font-mono">
-                        R$ {product.salePrice.toFixed(2)}
+                        {formatCurrencyBRL(product.salePrice)}
                       </span>
                     </div>
 
@@ -606,7 +608,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                           <div className="flex items-center gap-1.5 shrink-0">
                             {c.currentDebt > 0 && (
                               <span className="text-[9px] font-mono font-bold text-amber-500">
-                                Déb: R$ {c.currentDebt.toFixed(0)}
+                                Déb: {formatCurrencyBRL(c.currentDebt)}
                               </span>
                             )}
                             <ArrowRight className="w-3.5 h-3.5 text-app-primary" />
@@ -639,7 +641,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                     {item.productName}
                   </h5>
                   <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
-                    <span>R$ {item.unitPrice.toFixed(2)} un</span>
+                    <span>{formatCurrencyBRL(item.unitPrice)} un</span>
                     {item.size && <span>• Tam: {item.size}</span>}
                   </div>
                 </div>
@@ -665,7 +667,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
 
                 <div className="text-right shrink-0 min-w-[65px]">
                   <span className="text-xs font-bold text-slate-900 dark:text-white font-mono block">
-                    R$ {item.subtotal.toFixed(2)}
+                    {formatCurrencyBRL(item.subtotal)}
                   </span>
                   <button
                     onClick={() => removeFromCart(item.productId)}
@@ -690,7 +692,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
             <div className="flex justify-between text-slate-500">
               <span>Subtotal dos Itens:</span>
-              <span className="font-mono font-bold">R$ {subtotal.toFixed(2)}</span>
+              <span className="font-mono font-bold">{formatCurrencyBRL(subtotal)}</span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -699,7 +701,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 type="number"
                 min="0"
                 step="0.5"
-                placeholder="0.00"
+                placeholder="0,00"
                 value={discount || ''}
                 onChange={e => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
                 className="w-24 px-2 py-1 text-right rounded-lg bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold"
@@ -709,7 +711,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-baseline">
               <span className="text-sm font-bold text-slate-900 dark:text-white">Total a Pagar:</span>
               <span className="text-xl font-black text-app-primary font-mono">
-                R$ {total.toFixed(2)}
+                {formatCurrencyBRL(total)}
               </span>
             </div>
           </div>
@@ -736,7 +738,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                   Finalizar Venda no Caixa
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {cart.length} itens • Total: <strong>R$ {total.toFixed(2)}</strong>
+                  {cart.length} itens • Total: <strong>{formatCurrencyBRL(total)}</strong>
                 </p>
               </div>
               <button
@@ -853,7 +855,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                   <div className="text-xs text-emerald-600 font-bold flex items-center justify-between pt-1">
                     <span>Troco a devolver:</span>
                     <span className="text-sm font-mono font-black">
-                      R$ {(parseFloat(amountPaid) - total).toFixed(2)}
+                      {formatCurrencyBRL(parseFloat(amountPaid) - total)}
                     </span>
                   </div>
                 )}
@@ -866,7 +868,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 <div>
                   <p className="font-bold">Venda a Prazo no Crediário da Loja:</p>
                   <p>
-                    O valor de <strong>R$ {total.toFixed(2)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient.name}</strong> e ao painel individual dele.
+                    O valor de <strong>{formatCurrencyBRL(total)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient.name}</strong> e ao painel individual dele.
                   </p>
                 </div>
                 <div>
@@ -1037,7 +1039,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 {completedSale.items.map((item, idx) => (
                   <div key={idx} className="flex justify-between text-[11px]">
                     <span className="truncate max-w-[170px]">{item.quantity}x {item.productName}</span>
-                    <span>R$ {item.subtotal.toFixed(2)}</span>
+                    <span>{formatCurrencyBRL(item.subtotal)}</span>
                   </div>
                 ))}
               </div>
@@ -1045,7 +1047,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
               <div className="border-t border-dashed border-slate-300 dark:border-slate-700 pt-2 space-y-1">
                 <div className="flex justify-between font-bold text-slate-900 dark:text-white text-xs">
                   <span>TOTAL:</span>
-                  <span>R$ {completedSale.total.toFixed(2)}</span>
+                  <span>{formatCurrencyBRL(completedSale.total)}</span>
                 </div>
                 <div className="flex justify-between text-[10px] text-slate-400">
                   <span>Forma:</span>
@@ -1054,7 +1056,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 {completedSale.change && completedSale.change > 0 && (
                   <div className="flex justify-between text-[10px] text-emerald-500 font-bold">
                     <span>Troco:</span>
-                    <span>R$ {completedSale.change.toFixed(2)}</span>
+                    <span>{formatCurrencyBRL(completedSale.change)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-[10px] text-slate-400">

@@ -33,6 +33,7 @@ import {
 } from '../../lib/whatsapp';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 import { compressImageFile, isValidImageFile } from '../../lib/imageUpload';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 import { ClientDashboardView } from './ClientDashboardView';
 
 export const ClientsView: React.FC = () => {
@@ -58,6 +59,7 @@ export const ClientsView: React.FC = () => {
   const [quickPaymentMethod, setQuickPaymentMethod] = useState<PaymentMethod>('pix');
   const [quickPaymentNote, setQuickPaymentNote] = useState('');
   const [quickPaymentError, setQuickPaymentError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Client | null>(null);
 
   // Form State (Create / Edit Client + Dar Baixa)
   const photoFileInputRef = useRef<HTMLInputElement>(null);
@@ -265,7 +267,7 @@ export const ClientsView: React.FC = () => {
 
     if (payingClient.currentDebt > 0 && amount > payingClient.currentDebt) {
       setQuickPaymentError(
-        `O valor (R$ ${amount.toFixed(2)}) excede o saldo restante de R$ ${payingClient.currentDebt.toFixed(2)}.`
+        `O valor (${formatCurrencyBRL(amount)}) excede o saldo restante de ${formatCurrencyBRL(payingClient.currentDebt)}.`
       );
       return;
     }
@@ -654,19 +656,19 @@ export const ClientsView: React.FC = () => {
               <div className="p-2 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700">
                 <span className="text-[10px] text-slate-400 block">Deve no Total</span>
                 <strong className="font-mono text-slate-900 dark:text-white">
-                  R$ {previewTotalDebt.toFixed(2)}
+                  {formatCurrencyBRL(previewTotalDebt)}
                 </strong>
               </div>
               <div className="p-2 rounded-xl bg-white dark:bg-[#0E172E] border border-emerald-500/30">
                 <span className="text-[10px] text-emerald-500 block">Já Pagou</span>
                 <strong className="font-mono text-emerald-500">
-                  R$ {previewTotalPaid.toFixed(2)}
+                  {formatCurrencyBRL(previewTotalPaid)}
                 </strong>
               </div>
               <div className="p-2 rounded-xl bg-white dark:bg-[#0E172E] border border-amber-500/30">
                 <span className="text-[10px] text-amber-500 block">Restou</span>
                 <strong className="font-mono text-amber-500">
-                  R$ {previewRemaining.toFixed(2)}
+                  {formatCurrencyBRL(previewRemaining)}
                 </strong>
               </div>
             </div>
@@ -745,21 +747,21 @@ export const ClientsView: React.FC = () => {
             <div className="p-2.5 sm:p-3 rounded-2xl bg-white/5 border border-white/10 text-center sm:text-right">
               <span className="text-[9px] sm:text-[10px] text-slate-400 block uppercase">Devido</span>
               <span className="text-xs sm:text-base font-black text-white font-mono">
-                R$ {totalDebtAll.toFixed(2)}
+                {formatCurrencyBRL(totalDebtAll)}
               </span>
             </div>
 
             <div className="p-2.5 sm:p-3 rounded-2xl bg-white/5 border border-white/10 text-center sm:text-right">
               <span className="text-[9px] sm:text-[10px] text-emerald-300 block uppercase">Pago</span>
               <span className="text-xs sm:text-base font-black text-emerald-400 font-mono">
-                R$ {totalPaidAll.toFixed(2)}
+                {formatCurrencyBRL(totalPaidAll)}
               </span>
             </div>
 
             <div className="p-2.5 sm:p-3 rounded-2xl bg-white/5 border border-white/10 text-center sm:text-right">
               <span className="text-[9px] sm:text-[10px] text-amber-300 block uppercase">Restante</span>
               <span className="text-xs sm:text-base font-black text-amber-400 font-mono">
-                R$ {totalReceivables.toFixed(2)}
+                {formatCurrencyBRL(totalReceivables)}
               </span>
             </div>
           </div>
@@ -917,13 +919,13 @@ export const ClientsView: React.FC = () => {
                 <div>
                   <span className="text-[9px] text-slate-400 uppercase block">Total</span>
                   <strong className="text-xs font-mono text-slate-800 dark:text-slate-100">
-                    R$ {fin.totalDebt.toFixed(2)}
+                    {formatCurrencyBRL(fin.totalDebt)}
                   </strong>
                 </div>
                 <div>
                   <span className="text-[9px] text-emerald-500 uppercase block">Já Pagou</span>
                   <strong className="text-xs font-mono text-emerald-500">
-                    R$ {fin.totalPaid.toFixed(2)}
+                    {formatCurrencyBRL(fin.totalPaid)}
                   </strong>
                 </div>
                 <div>
@@ -933,7 +935,7 @@ export const ClientsView: React.FC = () => {
                       hasDebt ? 'text-amber-500' : 'text-emerald-500'
                     }`}
                   >
-                    R$ {fin.remainingDebt.toFixed(2)}
+                    {formatCurrencyBRL(fin.remainingDebt)}
                   </strong>
                 </div>
               </div>
@@ -977,11 +979,7 @@ export const ClientsView: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    if (confirm(`Deseja realmente remover o cliente "${c.name}"?`)) {
-                      deleteClient(c.id);
-                    }
-                  }}
+                  onClick={() => setDeleteTarget(c)}
                   className="min-w-[40px] min-h-[40px] rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center cursor-pointer"
                   title="Excluir"
                 >
@@ -1129,13 +1127,13 @@ export const ClientsView: React.FC = () => {
 
                     <td className="py-3 px-4 font-mono">
                       <span className="font-bold text-slate-700 dark:text-slate-200">
-                        R$ {fin.totalDebt.toFixed(2)}
+                        {formatCurrencyBRL(fin.totalDebt)}
                       </span>
                     </td>
 
                     <td className="py-3 px-4 font-mono">
                       <span className="font-bold text-emerald-500">
-                        R$ {fin.totalPaid.toFixed(2)}
+                        {formatCurrencyBRL(fin.totalPaid)}
                       </span>
                     </td>
 
@@ -1146,7 +1144,7 @@ export const ClientsView: React.FC = () => {
                             hasDebt ? 'text-amber-500' : 'text-emerald-500'
                           }`}
                         >
-                          R$ {fin.remainingDebt.toFixed(2)}
+                          {formatCurrencyBRL(fin.remainingDebt)}
                         </span>
                         {hasDebt ? (
                           <button
@@ -1202,11 +1200,7 @@ export const ClientsView: React.FC = () => {
                         </button>
 
                         <button
-                          onClick={() => {
-                            if (confirm(`Deseja realmente remover o cliente "${c.name}"?`)) {
-                              deleteClient(c.id);
-                            }
-                          }}
+                          onClick={() => setDeleteTarget(c)}
                           className="p-1.5 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
                           title="Excluir Cliente"
                         >
@@ -1265,15 +1259,15 @@ export const ClientsView: React.FC = () => {
                 <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
                   <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-800">
                     <span className="text-slate-400 block">Total</span>
-                    <strong className="font-mono">R$ {pFin.totalDebt.toFixed(2)}</strong>
+                    <strong className="font-mono">{formatCurrencyBRL(pFin.totalDebt)}</strong>
                   </div>
                   <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
                     <span className="text-emerald-500 block">Já Pago</span>
-                    <strong className="font-mono text-emerald-500">R$ {nextPaid.toFixed(2)}</strong>
+                    <strong className="font-mono text-emerald-500">{formatCurrencyBRL(nextPaid)}</strong>
                   </div>
                   <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20">
                     <span className="text-amber-500 block">Restará</span>
-                    <strong className="font-mono text-amber-500">R$ {nextRem.toFixed(2)}</strong>
+                    <strong className="font-mono text-amber-500">{formatCurrencyBRL(nextRem)}</strong>
                   </div>
                 </div>
               );
@@ -1347,6 +1341,45 @@ export const ClientsView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal: Confirmar exclusão de cliente */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-sm bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-red-500/15 text-red-500 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Excluir Cliente
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Deseja realmente remover o cliente <strong>{deleteTarget.name}</strong>? Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteClient(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Sim, Excluir
+              </button>
+            </div>
           </div>
         </div>
       )}

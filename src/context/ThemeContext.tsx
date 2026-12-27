@@ -27,7 +27,7 @@ export const APP_COLOR_OPTIONS: ColorThemeOption[] = [
   {
     id: 'default',
     name: 'Azul Digital (Padrão)',
-    description: 'Cor padrão oficial Lucre+',
+    description: 'Cor padrão oficial Varejou',
     hex: '#345CF3',
     hoverHex: '#254ADB',
     lightBgHex: 'rgba(52, 92, 243, 0.12)',
