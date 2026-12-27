@@ -766,8 +766,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const blockedReason = globalMatchForCurrent?.blockedReason || currentTenant?.blockedReason;
 
   const confirmPayment = async (method: 'pix' | 'cartao', transactionId?: string): Promise<void> => {
-    setIsLoading(true);
-    await new Promise(r => setTimeout(r, 600));
 
     const pendingReg = safeParseJSON<{
       email: string;

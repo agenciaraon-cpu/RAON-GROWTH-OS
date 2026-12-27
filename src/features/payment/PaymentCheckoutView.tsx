@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
@@ -110,6 +110,13 @@ export const PaymentCheckoutView: React.FC = () => {
   const [confirmedMethod, setConfirmedMethod] = useState<'pix' | 'cartao'>('pix');
   const [confirmedTxId, setConfirmedTxId] = useState<string>('');
   const [timeRemaining, setTimeRemaining] = useState(15 * 60);
+  const [pendingReturnPaymentId, setPendingReturnPaymentId] = useState<string | null>(null);
+  const [isRedirectingCheckout, setIsRedirectingCheckout] = useState(false);
+
+  const hasFinalizedRef = useRef(false);
+  const creatingPreferenceRef = useRef(false);
+  const creatingMpPixRef = useRef(false);
+  const pixSectionRef = useRef<HTMLDivElement | null>(null);
 
   const activePlan = getPlanConfig(planId);
   const planPrice = getPlanPrice(planId, billingCycle);
@@ -122,21 +129,21 @@ export const PaymentCheckoutView: React.FC = () => {
     // Limpa cobranças anteriores geradas para outro valor/plano
     setMpCheckoutUrl(null);
     setMpPix(null);
+    setPendingReturnPaymentId(null);
     setMpError(null);
     setMpStatusNote(null);
   };
 
   const finalizeApprovedPayment = useCallback(
     async (method: 'pix' | 'cartao', txId: string) => {
-      if (paymentSuccess) return;
+      if (hasFinalizedRef.current) return;
+      hasFinalizedRef.current = true;
       setConfirmedMethod(method);
       setConfirmedTxId(txId);
       setPaymentSuccess(true);
-      setTimeout(async () => {
-        await confirmPayment(method, txId);
-      }, 2000);
+      await confirmPayment(method, txId);
     },
-    [confirmPayment, paymentSuccess]
+    [confirmPayment]
   );
 
   // 1. Verifica disponibilidade do Mercado Pago no servidor (sem cache)
@@ -182,7 +189,7 @@ export const PaymentCheckoutView: React.FC = () => {
 
   // 2. Verifica retorno automático do Checkout Pro (?mp_status=...&payment_id=...)
   useEffect(() => {
-    if (typeof window === 'undefined' || paymentSuccess) return;
+    if (typeof window === 'undefined' || hasFinalizedRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const mpStatus = params.get('mp_status');
     const returnedPaymentId = params.get('payment_id') || params.get('collection_id');
@@ -200,7 +207,7 @@ export const PaymentCheckoutView: React.FC = () => {
     if (returnedPaymentId && /^\d{1,30}$/.test(returnedPaymentId)) {
       setIsCheckingMpStatus(true);
       setMpStatusNote('Validando confirmação do pagamento junto ao Mercado Pago...');
-      fetch(`/api/mercadopago/payment/${encodeURIComponent(returnedPaymentId)}`)
+      fetch(`/api/mercadopago/payment/${encodeURIComponent(returnedPaymentId)}`, { cache: 'no-store' })
         .then(res => (res.ok ? res.json() : Promise.reject(new Error('Falha ao validar pagamento'))))
         .then(data => {
           const expectedRefPrefix = `varejou:${(currentTenant?.id || currentUser?.id || 'store').replace(/[^a-zA-Z0-9_-]/g, '')}:`;
@@ -214,7 +221,8 @@ export const PaymentCheckoutView: React.FC = () => {
           } else if (data?.status === 'approved' && !refMatches) {
             setMpError('Não foi possível vincular este pagamento à sua loja atual.');
           } else if (data?.status === 'pending' || data?.status === 'in_process') {
-            setMpStatusNote('Pagamento em processamento no Mercado Pago. Assim que aprovar, seu acesso será liberado.');
+            setPendingReturnPaymentId(returnedPaymentId);
+            setMpStatusNote('Pagamento em processamento no Mercado Pago. Assim que aprovar, você será redirecionado automaticamente.');
           } else {
             setMpError('O pagamento ainda não foi aprovado pelo Mercado Pago. Tente novamente.');
           }
@@ -230,30 +238,34 @@ export const PaymentCheckoutView: React.FC = () => {
       setMpStatusNote('Seu pagamento está aguardando compensação no Mercado Pago.');
       window.history.replaceState({}, '', cleanUrl);
     }
-  }, [finalizeApprovedPayment, paymentSuccess, currentTenant?.id, currentUser?.id]);
+  }, [finalizeApprovedPayment, currentTenant?.id, currentUser?.id]);
 
-  // 3. Consulta periódica do Pix gerado pelo Mercado Pago
+  // 3. Consulta periódica rápida e automática (Pix ou retorno pendente)
   const checkMpPaymentStatus = useCallback(
     async (paymentId: string, silent = false) => {
-      if (!/^\d{1,30}$/.test(paymentId) || paymentSuccess) return;
+      if (!/^\d{1,30}$/.test(paymentId) || hasFinalizedRef.current) return;
       if (!silent) {
         setIsCheckingMpStatus(true);
         setMpError(null);
       }
       try {
-        const res = await fetch(`/api/mercadopago/payment/${encodeURIComponent(paymentId)}`);
+        const res = await fetch(`/api/mercadopago/payment/${encodeURIComponent(paymentId)}`, {
+          cache: 'no-store',
+        });
         const data = await res.json();
         if (!res.ok) {
           if (!silent) setMpError(data?.error || 'Não foi possível consultar o pagamento.');
           return;
         }
         if (data?.status === 'approved') {
-          await finalizeApprovedPayment('pix', `MP-${data.paymentId}`);
+          const method: 'pix' | 'cartao' = data?.paymentMethodId === 'pix' ? 'pix' : 'cartao';
+          await finalizeApprovedPayment(method, `MP-${data.paymentId}`);
         } else if (data?.status === 'rejected' || data?.status === 'cancelled') {
-          setMpPix(prev => (prev ? { ...prev, status: data.status } : null));
-          setMpError('Este pagamento Pix foi cancelado ou recusado. Gere um novo código.');
+          setMpPix(prev => (prev && prev.paymentId === paymentId ? { ...prev, status: data.status } : prev));
+          setPendingReturnPaymentId(prev => (prev === paymentId ? null : prev));
+          setMpError('Este pagamento foi cancelado ou recusado. Gere um novo código.');
         } else if (!silent) {
-          setMpStatusNote('Pagamento ainda pendente de confirmação bancária. Aguarde alguns instantes e tente novamente.');
+          setMpStatusNote('Pagamento ainda pendente de confirmação bancária. Aguarde alguns instantes.');
         }
       } catch {
         if (!silent) setMpError('Erro de conexão ao consultar o Mercado Pago.');
@@ -261,16 +273,44 @@ export const PaymentCheckoutView: React.FC = () => {
         if (!silent) setIsCheckingMpStatus(false);
       }
     },
-    [finalizeApprovedPayment, paymentSuccess]
+    [finalizeApprovedPayment]
   );
 
+  const activePollingPaymentId =
+    (mpPix?.status === 'pending' ? mpPix.paymentId : null) || pendingReturnPaymentId;
+
   useEffect(() => {
-    if (!mpPix?.paymentId || mpPix.status !== 'pending' || paymentSuccess) return;
-    const poller = setInterval(() => {
-      checkMpPaymentStatus(mpPix.paymentId, true);
-    }, 6000);
-    return () => clearInterval(poller);
-  }, [mpPix?.paymentId, mpPix?.status, paymentSuccess, checkMpPaymentStatus]);
+    if (!activePollingPaymentId || paymentSuccess) return;
+
+    const runCheck = () => {
+      if (!hasFinalizedRef.current) {
+        checkMpPaymentStatus(activePollingPaymentId, true);
+      }
+    };
+
+    const poller = setInterval(runCheck, 2500);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck();
+      }
+    };
+
+    window.addEventListener('focus', runCheck);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(poller);
+      window.removeEventListener('focus', runCheck);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [activePollingPaymentId, paymentSuccess, checkMpPaymentStatus]);
+
+  // Rola suavemente até o QR Code assim que o Pix é gerado
+  useEffect(() => {
+    if (mpPix?.paymentId && pixSectionRef.current) {
+      pixSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [mpPix?.paymentId]);
 
   // 4. Gera o Payload EMV do Pix Manual
   useEffect(() => {
@@ -326,7 +366,8 @@ export const PaymentCheckoutView: React.FC = () => {
 
   // Gerar Checkout Pro do Mercado Pago (Cartão, Pix, Boleto, Saldo)
   const handleCreateMpCheckout = async () => {
-    if (isCreatingPreference) return;
+    if (creatingPreferenceRef.current || isCreatingPreference || isRedirectingCheckout) return;
+    creatingPreferenceRef.current = true;
     setIsCreatingPreference(true);
     setMpError(null);
     setMpStatusNote(null);
@@ -353,17 +394,28 @@ export const PaymentCheckoutView: React.FC = () => {
         setMpError('Endereço de pagamento inválido retornado pelo servidor.');
         return;
       }
+
+      // Em navegação direta (ex: Netlify), redireciona em um único clique
+      const isInIframe = typeof window !== 'undefined' && window.top !== window.self;
+      if (!isInIframe) {
+        setIsRedirectingCheckout(true);
+        window.location.assign(data.initPoint);
+        return;
+      }
+
       setMpCheckoutUrl(data.initPoint);
     } catch {
       setMpError('Erro de conexão ao gerar o link de pagamento no Mercado Pago.');
     } finally {
+      creatingPreferenceRef.current = false;
       setIsCreatingPreference(false);
     }
   };
 
   // Gerar Pix diretamente via API oficial do Mercado Pago
   const handleCreateMpPix = async () => {
-    if (isCreatingMpPix) return;
+    if (creatingMpPixRef.current || isCreatingMpPix) return;
+    creatingMpPixRef.current = true;
     setIsCreatingMpPix(true);
     setMpError(null);
     setMpStatusNote(null);
@@ -386,6 +438,12 @@ export const PaymentCheckoutView: React.FC = () => {
         setMpError(data?.error || 'Não foi possível gerar o Pix pelo Mercado Pago.');
         return;
       }
+
+      if (data.status === 'approved') {
+        await finalizeApprovedPayment('pix', `MP-${data.paymentId}`);
+        return;
+      }
+
       setMpPix({
         paymentId: data.paymentId,
         status: data.status || 'pending',
@@ -395,10 +453,11 @@ export const PaymentCheckoutView: React.FC = () => {
         expiresAt: data.expiresAt || null,
         amount: Number(data.amount || planPrice),
       });
-      setMpStatusNote('QR Code Pix gerado pelo Mercado Pago. A confirmação é automática após o pagamento.');
+      setMpStatusNote('QR Code Pix gerado! Assim que você pagar no banco, será redirecionado automaticamente para o aplicativo.');
     } catch {
       setMpError('Erro de conexão ao gerar o Pix no Mercado Pago.');
     } finally {
+      creatingMpPixRef.current = false;
       setIsCreatingMpPix(false);
     }
   };
@@ -722,14 +781,14 @@ export const PaymentCheckoutView: React.FC = () => {
                 ) : (
                   <button
                     type="button"
-                    disabled={isCreatingPreference || mpConfigured === false}
+                    disabled={isCreatingPreference || isRedirectingCheckout || mpConfigured === false}
                     onClick={handleCreateMpCheckout}
                     className="w-full py-3 px-4 rounded-xl bg-[#009EE3] hover:bg-[#0086C3] disabled:opacity-50 text-white font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-sky-500/20"
                   >
-                    {isCreatingPreference ? (
+                    {isCreatingPreference || isRedirectingCheckout ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Gerando link...</span>
+                        <span>{isRedirectingCheckout ? 'Redirecionando...' : 'Abrindo Mercado Pago...'}</span>
                       </>
                     ) : (
                       <>
@@ -779,7 +838,10 @@ export const PaymentCheckoutView: React.FC = () => {
 
             {/* Exibe QR Code Pix real gerado pelo Mercado Pago */}
             {mpPix && (
-              <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border-2 border-emerald-500/40 space-y-4">
+              <div
+                ref={pixSectionRef}
+                className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border-2 border-emerald-500/40 space-y-4"
+              >
                 <div className="flex flex-col md:flex-row items-center gap-5">
                   {mpPix.qrCodeBase64 && (
                     <div className="p-3 bg-white rounded-2xl shadow-md border border-slate-200 shrink-0 text-center">
