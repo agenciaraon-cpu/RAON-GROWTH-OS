@@ -71,6 +71,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [discount, setDiscount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('dinheiro');
+  const [installments, setInstallments] = useState<number>(1);
   const [crediarioDueDate, setCrediarioDueDate] = useState<string>('');
   const [amountPaid, setAmountPaid] = useState<string>('');
 
@@ -326,6 +327,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       discount,
       storeCreditUsed: appliedStoreCredit > 0 ? appliedStoreCredit : undefined,
       paymentMethod: effectiveMethod,
+      installments: effectiveMethod === 'cartao_credito' ? installments : undefined,
       paymentDueDate: effectiveMethod === 'crediario' ? (crediarioDueDate || undefined) : undefined,
       amountPaid: effectiveMethod === 'dinheiro' && amountPaid ? paidNum : undefined,
     });
@@ -340,6 +342,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       setCrediarioDueDate('');
       setClientSearch('');
       setPaymentMethod('dinheiro');
+      setInstallments(1);
     } else {
       setErrorMessage(res.error || 'Erro ao processar venda.');
     }
@@ -1130,6 +1133,55 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                     <span className="text-sm font-mono font-black">
                       {formatCurrencyBRL(paidNum - netTotal)}
                     </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* If Cartao de Credito: choose 1x vs parcelado (for accurate fee calculation) */}
+            {paymentMethod === 'cartao_credito' && netTotal > 0 && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Condição do Cartão de Crédito:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInstallments(1)}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                      installments === 1
+                        ? 'bg-app-primary text-white border-app-primary'
+                        : 'bg-white dark:bg-[#0E172E] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    À vista (1x)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInstallments(installments >= 2 ? installments : 2)}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                      installments >= 2
+                        ? 'bg-app-primary text-white border-app-primary'
+                        : 'bg-white dark:bg-[#0E172E] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Parcelado (2x+)
+                  </button>
+                </div>
+                {installments >= 2 && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-slate-500">Número de parcelas:</span>
+                    <select
+                      value={installments}
+                      onChange={e => setInstallments(Number(e.target.value))}
+                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 font-mono font-bold text-slate-900 dark:text-white outline-hidden"
+                    >
+                      {[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(n => (
+                        <option key={n} value={n}>
+                          {n}x de {formatCurrencyBRL(netTotal / n)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>

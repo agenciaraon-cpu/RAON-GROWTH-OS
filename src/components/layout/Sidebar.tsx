@@ -3,7 +3,7 @@ import {
   LayoutDashboard, ShoppingCart, ShoppingBag, Package, 
   Boxes, Users, CreditCard, DollarSign, 
   UserCheck, Settings, User, ShieldAlert, 
-  HelpCircle, ChevronLeft, ChevronRight, Store, Cake, Wallet
+  HelpCircle, ChevronLeft, ChevronRight, Store, Cake, Wallet, TrendingUp
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -39,7 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { currentTenant, isPlatformAdmin, isAdminPreviewingClient, hasRole } = useAuth();
-  const { clients } = useRetailData();
+  const { clients, payableAlerts } = useRetailData();
   const { today: todayBirthdays, month: monthBirthdays } = categorizeBirthdays(clients);
 
   const birthdayBadge =
@@ -78,6 +78,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       title: 'GESTÃO & CONTROLE',
       items: [
+        {
+          id: 'finance',
+          label: 'Financeiro',
+          icon: TrendingUp,
+          requiredRoles: ['owner', 'manager', 'financial'],
+          badge: payableAlerts.overdueCount > 0 ? `${payableAlerts.overdueCount} venc.` : undefined,
+          badgeType: payableAlerts.overdueCount > 0 ? 'warning' : undefined,
+        },
         { id: 'receivables', label: 'Contas a Receber', icon: DollarSign },
       ],
     },

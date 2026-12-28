@@ -3,7 +3,7 @@ import {
   DollarSign, TrendingUp, ShoppingBag, CreditCard, 
   Package, Boxes, AlertCircle, ArrowRight, 
   Clock, Users, ShoppingCart, 
-  CheckCircle2, Store, Calendar, Cake, Gift
+  CheckCircle2, Store, Calendar, Cake, Gift, AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -11,15 +11,17 @@ import { useRetailData } from '../../context/RetailDataContext';
 import { AppNavigationRoute } from '../../types';
 import { categorizeBirthdays, MONTH_NAMES_PT } from '../../lib/birthdays';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
+import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
 interface DashboardOverviewProps {
   onNavigate: (route: AppNavigationRoute) => void;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate }) => {
-  const { currentUser, currentTenant, currentMemberRole } = useAuth();
+  const { currentUser, currentTenant, hasRole, isPlatformAdmin } = useAuth();
   const { colorThemeOption } = useTheme();
-  const { metrics, products, clients, sales } = useRetailData();
+  const { metrics, products, clients, sales, payableAlerts } = useRetailData();
+  const canSeeFinance = Boolean(isPlatformAdmin || hasRole(['owner', 'manager', 'financial']));
 
   // Get current hour for greeting
   const hour = new Date().getHours();
@@ -528,6 +530,51 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           </div>
 
           <div className="space-y-3">
+            {canSeeFinance && (payableAlerts.overdueCount > 0 || payableAlerts.dueSoonCount > 0) && (
+              <div
+                className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 ${
+                  payableAlerts.overdueCount > 0
+                    ? 'bg-rose-500/10 border-rose-500/30'
+                    : 'bg-amber-500/10 border-amber-500/30'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      payableAlerts.overdueCount > 0 ? 'text-rose-500' : 'text-amber-500'
+                    }`}
+                  />
+                  <div>
+                    <span
+                      className={`text-xs font-bold block ${
+                        payableAlerts.overdueCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {payableAlerts.overdueCount > 0
+                        ? `${payableAlerts.overdueCount} conta(s) a pagar vencida(s): ${formatCurrencyBRL(payableAlerts.overdueTotal)}`
+                        : `${payableAlerts.dueSoonCount} conta(s) vencendo nos próximos 7 dias: ${formatCurrencyBRL(payableAlerts.dueSoonTotal)}`}
+                    </span>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                      {payableAlerts.overdueCount > 0 && payableAlerts.dueSoonCount > 0
+                        ? `Além disso, ${payableAlerts.dueSoonCount} conta(s) (${formatCurrencyBRL(payableAlerts.dueSoonTotal)}) vencem em até 7 dias.`
+                        : 'Acesse o módulo Financeiro para conferir detalhes e registrar o pagamento.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('finance')}
+                  className={`text-[11px] font-bold hover:underline shrink-0 cursor-pointer ${
+                    payableAlerts.overdueCount > 0 ? 'text-rose-500' : 'text-amber-500'
+                  }`}
+                >
+                  Abrir Financeiro
+                </button>
+              </div>
+            )}
+
             {monthBirthdays.length > 0 && (
               <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">

@@ -12,8 +12,20 @@ import {
   SaleReturn,
   ReturnedSaleItemRecord,
   AuditLog,
+  AccountPayable,
+  ManualReceivable,
+  ManualReceivablePayment,
+  PaymentFeeRule,
 } from '../types';
 import { useAuth } from './AuthContext';
+import {
+  DEFAULT_PAYABLE_CATEGORIES,
+  DEFAULT_PAYMENT_FEE_RULES,
+  addMonthsToYMDStr,
+  computeFeeSnapshot,
+  getPayableEffectiveStatus,
+} from '../lib/financeHelpers';
+import { getTodayYMD } from '../lib/adminHelpers';
 
 export function getClientFinancials(client: Client) {
   const totalPaid = Math.max(0, Number(client.totalPaid ?? 0) || 0);
@@ -67,6 +79,16 @@ interface RetailDataContextType {
   cashMovements: CashMovement[];
   saleReturns: SaleReturn[];
   auditLogs: AuditLog[];
+  payables: AccountPayable[];
+  payableCategories: string[];
+  manualReceivables: ManualReceivable[];
+  paymentFeeRules: PaymentFeeRule[];
+  payableAlerts: {
+    overdueCount: number;
+    overdueTotal: number;
+    dueSoonCount: number;
+    dueSoonTotal: number;
+  };
   isLoading: boolean;
 
   // Cash Register State & Helpers
@@ -120,6 +142,7 @@ interface RetailDataContextType {
     discount: number;
     storeCreditUsed?: number;
     paymentMethod: PaymentMethod;
+    installments?: number;
     paymentDueDate?: string;
     amountPaid?: number;
   }) => Promise<{ success: boolean; sale?: Sale; error?: string }>;
@@ -135,6 +158,34 @@ interface RetailDataContextType {
     reason: string;
     resolution: 'refund' | 'exchange_credit';
   }) => Promise<{ success: boolean; saleReturn?: SaleReturn; error?: string }>;
+
+  // Finance Actions (Contas a Pagar, Categorias, Recebíveis Manuais, Taxas)
+  addPayable: (
+    data: Omit<AccountPayable, 'id' | 'tenantId' | 'createdAt' | 'updatedAt' | 'status'>
+  ) => Promise<AccountPayable>;
+  updatePayable: (id: string, updates: Partial<AccountPayable>) => Promise<void>;
+  deletePayable: (id: string) => Promise<void>;
+  markPayablePaid: (
+    id: string,
+    options: { paidDate: string; paidMethod: PaymentMethod; generateNextIfRecurring?: boolean }
+  ) => Promise<void>;
+  addPayableCategory: (name: string) => void;
+  removePayableCategory: (name: string) => void;
+  renamePayableCategory: (oldName: string, newName: string) => void;
+  addManualReceivable: (data: {
+    clientId?: string;
+    clientName: string;
+    description: string;
+    origin?: string;
+    amount: number;
+    dueDate: string;
+  }) => Promise<ManualReceivable>;
+  receiveManualReceivable: (
+    id: string,
+    options: { amount: number; date: string; method: PaymentMethod; note?: string }
+  ) => Promise<void>;
+  deleteManualReceivable: (id: string) => Promise<void>;
+  updatePaymentFeeRules: (rules: PaymentFeeRule[]) => void;
 
   // Dashboard Aggregates
   metrics: {
@@ -172,6 +223,10 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
   const [saleReturns, setSaleReturns] = useState<SaleReturn[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [payables, setPayables] = useState<AccountPayable[]>([]);
+  const [payableCategories, setPayableCategories] = useState<string[]>(DEFAULT_PAYABLE_CATEGORIES);
+  const [manualReceivables, setManualReceivables] = useState<ManualReceivable[]>([]);
+  const [paymentFeeRules, setPaymentFeeRules] = useState<PaymentFeeRule[]>(DEFAULT_PAYMENT_FEE_RULES);
   const [isLoading, setIsLoading] = useState(true);
 
   // Load tenant-isolated data from localStorage (never wipes existing records)
@@ -184,6 +239,10 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setCashMovements([]);
       setSaleReturns([]);
       setAuditLogs([]);
+      setPayables([]);
+      setPayableCategories(DEFAULT_PAYABLE_CATEGORIES);
+      setManualReceivables([]);
+      setPaymentFeeRules(DEFAULT_PAYMENT_FEE_RULES);
       setIsLoading(false);
       return;
     }
@@ -196,6 +255,12 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setCashMovements(safeReadArray<CashMovement>(`varejou_cash_movements_${id}`));
     setSaleReturns(safeReadArray<SaleReturn>(`varejou_sale_returns_${id}`));
     setAuditLogs(safeReadArray<AuditLog>(`varejou_audit_logs_${id}`));
+    setPayables(safeReadArray<AccountPayable>(`varejou_payables_${id}`));
+    const savedCats = safeReadArray<string>(`varejou_payable_categories_${id}`);
+    setPayableCategories(savedCats.length > 0 ? savedCats : DEFAULT_PAYABLE_CATEGORIES);
+    setManualReceivables(safeReadArray<ManualReceivable>(`varejou_manual_receivables_${id}`));
+    const savedFees = safeReadArray<PaymentFeeRule>(`varejou_payment_fees_${id}`);
+    setPaymentFeeRules(savedFees.length > 0 ? savedFees : DEFAULT_PAYMENT_FEE_RULES);
     setIsLoading(false);
   }, [currentTenant?.id]);
 
@@ -227,6 +292,28 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const saveAudit = (next: AuditLog[]) => {
     setAuditLogs(next);
     if (currentTenant) localStorage.setItem(`varejou_audit_logs_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const savePayables = (next: AccountPayable[]) => {
+    setPayables(next);
+    if (currentTenant) localStorage.setItem(`varejou_payables_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const savePayableCategories = (next: string[]) => {
+    setPayableCategories(next);
+    if (currentTenant) {
+      localStorage.setItem(`varejou_payable_categories_${currentTenant.id}`, JSON.stringify(next));
+    }
+  };
+  const saveManualReceivables = (next: ManualReceivable[]) => {
+    setManualReceivables(next);
+    if (currentTenant) {
+      localStorage.setItem(`varejou_manual_receivables_${currentTenant.id}`, JSON.stringify(next));
+    }
+  };
+  const savePaymentFeeRules = (next: PaymentFeeRule[]) => {
+    setPaymentFeeRules(next);
+    if (currentTenant) {
+      localStorage.setItem(`varejou_payment_fees_${currentTenant.id}`, JSON.stringify(next));
+    }
   };
 
   const appendAudit = (
@@ -761,6 +848,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     discount: number;
     storeCreditUsed?: number;
     paymentMethod: PaymentMethod;
+    installments?: number;
     paymentDueDate?: string;
     amountPaid?: number;
   }): Promise<{ success: boolean; sale?: Sale; error?: string }> => {
@@ -808,6 +896,16 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         : 0;
 
     const nowIso = new Date().toISOString();
+    const saleDateYMD = nowIso.split('T')[0];
+    const effectiveInstallments =
+      data.paymentMethod === 'cartao_credito' ? Math.max(1, Number(data.installments || 1)) : 1;
+    const feeSnap = computeFeeSnapshot(
+      data.paymentMethod,
+      netTotalToPay,
+      saleDateYMD,
+      paymentFeeRules,
+      effectiveInstallments
+    );
     const newSale: Sale = {
       id: `sale-${Date.now()}`,
       tenantId: currentTenant?.id || 'default',
@@ -823,6 +921,11 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       storeCreditUsed: appliedCredit,
       total: netTotalToPay,
       paymentMethod: data.paymentMethod,
+      installments: data.paymentMethod === 'cartao_credito' ? effectiveInstallments : undefined,
+      feePercent: feeSnap.feePercent,
+      feeAmount: feeSnap.feeAmount,
+      netAmount: feeSnap.netAmount,
+      expectedSettlementDate: feeSnap.expectedSettlementDate,
       paymentDueDate: data.paymentMethod === 'crediario' ? data.paymentDueDate || undefined : undefined,
       amountPaid: data.amountPaid,
       change,
@@ -1360,8 +1463,226 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, saleReturn };
   };
 
+  // ==============================================================================
+  // FINANCE ACTIONS (Contas a Pagar, Categorias, Recebíveis Manuais, Taxas)
+  // ==============================================================================
+
+  const addPayable = async (
+    data: Omit<AccountPayable, 'id' | 'tenantId' | 'createdAt' | 'updatedAt' | 'status'>
+  ): Promise<AccountPayable> => {
+    const nowIso = new Date().toISOString();
+    const item: AccountPayable = {
+      ...data,
+      id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant?.id || tenantId,
+      status: 'open',
+      createdByName: currentUser?.fullName || 'Usuário',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    savePayables([item, ...payables]);
+    appendAudit('payable_created', 'account_payable', item.id, {
+      description: item.description,
+      category: item.category,
+      amount: item.amount,
+      dueDate: item.dueDate,
+    });
+    return item;
+  };
+
+  const updatePayable = async (id: string, updates: Partial<AccountPayable>) => {
+    const nowIso = new Date().toISOString();
+    const next = payables.map(p => (p.id === id ? { ...p, ...updates, updatedAt: nowIso } : p));
+    savePayables(next);
+  };
+
+  const deletePayable = async (id: string) => {
+    const target = payables.find(p => p.id === id);
+    savePayables(payables.filter(p => p.id !== id));
+    if (target) {
+      appendAudit('payable_deleted', 'account_payable', id, {
+        description: target.description,
+        amount: target.amount,
+      });
+    }
+  };
+
+  const markPayablePaid = async (
+    id: string,
+    options: { paidDate: string; paidMethod: PaymentMethod; generateNextIfRecurring?: boolean }
+  ) => {
+    const target = payables.find(p => p.id === id);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    let nextList = payables.map(p =>
+      p.id === id
+        ? {
+            ...p,
+            status: 'paid' as const,
+            paidDate: options.paidDate || getTodayYMD(),
+            paidAt: nowIso,
+            paidMethod: options.paidMethod,
+            updatedAt: nowIso,
+          }
+        : p
+    );
+
+    if (target.recurrence === 'monthly' && options.generateNextIfRecurring !== false) {
+      const nextDueDate = addMonthsToYMDStr(target.dueDate, 1);
+      const alreadyExists = nextList.some(
+        p =>
+          p.description === target.description &&
+          p.category === target.category &&
+          p.dueDate === nextDueDate
+      );
+      if (!alreadyExists) {
+        const nextEntry: AccountPayable = {
+          id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          tenantId: currentTenant?.id || tenantId,
+          description: target.description,
+          category: target.category,
+          supplier: target.supplier,
+          amount: target.amount,
+          dueDate: nextDueDate,
+          recurrence: 'monthly',
+          status: 'open',
+          notes: target.notes,
+          createdByName: currentUser?.fullName || 'Recorrência automática',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextList = [nextEntry, ...nextList];
+      }
+    }
+
+    savePayables(nextList);
+    appendAudit('payable_paid', 'account_payable', id, {
+      description: target.description,
+      amount: target.amount,
+      paidDate: options.paidDate,
+      paidMethod: options.paidMethod,
+    });
+  };
+
+  const addPayableCategory = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    if (payableCategories.some(c => c.toLowerCase() === clean.toLowerCase())) return;
+    savePayableCategories([...payableCategories, clean]);
+  };
+
+  const removePayableCategory = (name: string) => {
+    if (payableCategories.length <= 1) return;
+    savePayableCategories(payableCategories.filter(c => c !== name));
+  };
+
+  const renamePayableCategory = (oldName: string, newName: string) => {
+    const clean = newName.trim();
+    if (!clean || clean === oldName) return;
+    const nextCats = payableCategories.map(c => (c === oldName ? clean : c));
+    savePayableCategories(nextCats);
+    // Keep existing payables consistent with renamed category
+    const updatedPayables = payables.map(p => (p.category === oldName ? { ...p, category: clean } : p));
+    savePayables(updatedPayables);
+  };
+
+  const addManualReceivable = async (data: {
+    clientId?: string;
+    clientName: string;
+    description: string;
+    origin?: string;
+    amount: number;
+    dueDate: string;
+  }): Promise<ManualReceivable> => {
+    const nowIso = new Date().toISOString();
+    const item: ManualReceivable = {
+      id: `mrec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant?.id || tenantId,
+      clientId: data.clientId,
+      clientName: data.clientName.trim(),
+      description: data.description.trim(),
+      origin: (data.origin || 'Venda fora do PDV').trim(),
+      amount: Math.max(0, Number(data.amount || 0)),
+      receivedAmount: 0,
+      dueDate: data.dueDate,
+      status: 'open',
+      payments: [],
+      createdByName: currentUser?.fullName || 'Usuário',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    saveManualReceivables([item, ...manualReceivables]);
+    appendAudit('manual_receivable_created', 'manual_receivable', item.id, {
+      clientName: item.clientName,
+      description: item.description,
+      amount: item.amount,
+      dueDate: item.dueDate,
+    });
+    return item;
+  };
+
+  const receiveManualReceivable = async (
+    id: string,
+    options: { amount: number; date: string; method: PaymentMethod; note?: string }
+  ) => {
+    const valid = Number(options.amount || 0);
+    if (valid <= 0) return;
+    const nowIso = new Date().toISOString();
+    const next = manualReceivables.map(rec => {
+      if (rec.id !== id) return rec;
+      const remaining = Math.max(0, Number((rec.amount - rec.receivedAmount).toFixed(2)));
+      const applied = Math.min(valid, remaining > 0 ? remaining : valid);
+      const newReceived = Number((rec.receivedAmount + applied).toFixed(2));
+      const newPay: ManualReceivablePayment = {
+        id: `mrecp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        amount: applied,
+        date: options.date || getTodayYMD(),
+        method: options.method,
+        note: options.note?.trim() || undefined,
+        createdAt: nowIso,
+      };
+      return {
+        ...rec,
+        receivedAmount: newReceived,
+        status: newReceived >= rec.amount ? ('paid' as const) : ('open' as const),
+        payments: [newPay, ...(rec.payments || [])],
+        updatedAt: nowIso,
+      };
+    });
+    saveManualReceivables(next);
+  };
+
+  const deleteManualReceivable = async (id: string) => {
+    saveManualReceivables(manualReceivables.filter(r => r.id !== id));
+  };
+
+  const updatePaymentFeeRules = (rules: PaymentFeeRule[]) => {
+    savePaymentFeeRules(rules);
+    appendAudit('payment_fees_updated', 'payment_fee_settings', currentTenant?.id, {
+      rules: rules.map(r => ({ id: r.id, feePercent: r.feePercent, settlementDays: r.settlementDays })),
+    });
+  };
+
+  // Payable alerts for Dashboard / Finance
+  const todayStr = getTodayYMD();
+  const payableAlerts = useMemo(() => {
+    return payables.reduce(
+      (acc, p) => {
+        const st = getPayableEffectiveStatus(p, todayStr);
+        if (st.status === 'overdue') {
+          acc.overdueCount += 1;
+          acc.overdueTotal += Number(p.amount || 0);
+        } else if (st.status === 'open' && st.isDueSoon) {
+          acc.dueSoonCount += 1;
+          acc.dueSoonTotal += Number(p.amount || 0);
+        }
+        return acc;
+      },
+      { overdueCount: 0, overdueTotal: 0, dueSoonCount: 0, dueSoonTotal: 0 }
+    );
+  }, [payables, todayStr]);
+
   // Metrics (net of canceled and returned amounts)
-  const todayStr = new Date().toISOString().split('T')[0];
   const validSales = sales.filter(s => s.status !== 'canceled');
   const todaySales = validSales.filter(s => s.createdAt.startsWith(todayStr));
   const todayRevenue = todaySales.reduce(
@@ -1378,7 +1699,12 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const lowStockCount = products.filter(p => p.currentStock <= p.minStock).length;
-  const totalReceivables = clients.reduce((acc, c) => acc + c.currentDebt, 0);
+  const totalManualOpen = manualReceivables.reduce(
+    (acc, r) => acc + Math.max(0, r.amount - r.receivedAmount),
+    0
+  );
+  const totalReceivables =
+    clients.reduce((acc, c) => acc + c.currentDebt, 0) + totalManualOpen;
 
   const totalStockCost = products.reduce((acc, p) => acc + p.costPrice * p.currentStock, 0);
   const totalStockRetail = products.reduce((acc, p) => acc + p.salePrice * p.currentStock, 0);
@@ -1393,6 +1719,11 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         cashMovements,
         saleReturns,
         auditLogs,
+        payables,
+        payableCategories,
+        manualReceivables,
+        paymentFeeRules,
+        payableAlerts,
         isLoading,
         currentOpenRegister,
         canManageAllRegisters,
@@ -1413,6 +1744,17 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         createSale,
         cancelSale,
         processSaleReturn,
+        addPayable,
+        updatePayable,
+        deletePayable,
+        markPayablePaid,
+        addPayableCategory,
+        removePayableCategory,
+        renamePayableCategory,
+        addManualReceivable,
+        receiveManualReceivable,
+        deleteManualReceivable,
+        updatePaymentFeeRules,
         metrics: {
           todaySalesCount,
           todayRevenue,

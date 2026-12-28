@@ -483,4 +483,159 @@ CREATE POLICY "Gestores podem ler auditoria do tenant" ON public.audit_logs FOR 
 DROP POLICY IF EXISTS "Membros podem gravar auditoria do tenant" ON public.audit_logs;
 CREATE POLICY "Membros podem gravar auditoria do tenant" ON public.audit_logs FOR INSERT
   WITH CHECK (public.is_tenant_member(tenant_id));
+
+-- ==============================================================================
+-- 18. MÓDULO FINANCEIRO (ADITIVO / IDEMPOTENTE — NÃO APAGA DADOS EXISTENTES)
+-- Contas a Pagar, Categorias Editáveis, Recebíveis Manuais, Taxas Cartão/Pix
+-- ==============================================================================
+
+-- 18.1 Colunas de taxas e liquidação prevista em vendas
+ALTER TABLE IF EXISTS public.sales
+  ADD COLUMN IF NOT EXISTS installments integer DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS fee_percent numeric(6,2) DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS fee_amount numeric(12,2) DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS net_amount numeric(12,2),
+  ADD COLUMN IF NOT EXISTS expected_settlement_date date;
+
+-- 18.2 Categorias editáveis de Contas a Pagar
+CREATE TABLE IF NOT EXISTS public.payable_categories (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, name)
+);
+
+-- 18.3 Contas a Pagar (Despesas)
+CREATE TABLE IF NOT EXISTS public.accounts_payable (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  description text NOT NULL,
+  category text NOT NULL,
+  supplier text,
+  amount numeric(12,2) NOT NULL CHECK (amount >= 0),
+  due_date date NOT NULL,
+  recurrence text NOT NULL DEFAULT 'none' CHECK (recurrence IN ('none', 'monthly')),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid')),
+  paid_date date,
+  paid_at timestamptz,
+  paid_method text,
+  notes text,
+  created_by_user_id uuid REFERENCES auth.users(id),
+  created_by_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_accounts_payable_tenant_due ON public.accounts_payable(tenant_id, due_date);
+CREATE INDEX IF NOT EXISTS idx_accounts_payable_tenant_status ON public.accounts_payable(tenant_id, status);
+
+-- 18.4 Recebíveis Manuais (ex.: venda fora do PDV)
+CREATE TABLE IF NOT EXISTS public.manual_receivables (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  client_id uuid REFERENCES public.clients(id) ON DELETE SET NULL,
+  client_name text NOT NULL,
+  description text NOT NULL,
+  origin text NOT NULL DEFAULT 'Venda fora do PDV',
+  amount numeric(12,2) NOT NULL CHECK (amount >= 0),
+  received_amount numeric(12,2) NOT NULL DEFAULT 0 CHECK (received_amount >= 0),
+  due_date date NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid')),
+  created_by_user_id uuid REFERENCES auth.users(id),
+  created_by_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_manual_receivables_tenant_due ON public.manual_receivables(tenant_id, due_date);
+
+CREATE TABLE IF NOT EXISTS public.manual_receivable_payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  receivable_id uuid NOT NULL REFERENCES public.manual_receivables(id) ON DELETE CASCADE,
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  paid_date date NOT NULL DEFAULT CURRENT_DATE,
+  method text NOT NULL,
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 18.5 Taxas de Cartão / Pix e Prazo de Recebimento por Loja
+CREATE TABLE IF NOT EXISTS public.payment_fee_settings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  rule_id text NOT NULL CHECK (rule_id IN ('debito', 'credito_vista', 'credito_parcelado', 'pix')),
+  label text NOT NULL,
+  fee_percent numeric(6,2) NOT NULL DEFAULT 0 CHECK (fee_percent >= 0),
+  settlement_days integer NOT NULL DEFAULT 0 CHECK (settlement_days >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, rule_id)
+);
+
+-- 18.6 RLS por loja — Financeiro restrito a owner, manager e financial
+ALTER TABLE public.payable_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounts_payable ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.manual_receivables ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.manual_receivable_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payment_fee_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Acesso financeiro categorias" ON public.payable_categories;
+CREATE POLICY "Acesso financeiro categorias" ON public.payable_categories FOR ALL USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+) WITH CHECK (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+);
+
+DROP POLICY IF EXISTS "Acesso financeiro contas a pagar" ON public.accounts_payable;
+CREATE POLICY "Acesso financeiro contas a pagar" ON public.accounts_payable FOR ALL USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+) WITH CHECK (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+);
+
+DROP POLICY IF EXISTS "Acesso financeiro recebíveis manuais" ON public.manual_receivables;
+CREATE POLICY "Acesso financeiro recebíveis manuais" ON public.manual_receivables FOR ALL USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+) WITH CHECK (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+);
+
+DROP POLICY IF EXISTS "Acesso financeiro baixas recebíveis manuais" ON public.manual_receivable_payments;
+CREATE POLICY "Acesso financeiro baixas recebíveis manuais" ON public.manual_receivable_payments FOR ALL USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+) WITH CHECK (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+);
+
+DROP POLICY IF EXISTS "Leitura taxas por membros da loja" ON public.payment_fee_settings;
+CREATE POLICY "Leitura taxas por membros da loja" ON public.payment_fee_settings FOR SELECT
+  USING (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Gestão taxas por financeiro" ON public.payment_fee_settings;
+CREATE POLICY "Gestão taxas por financeiro" ON public.payment_fee_settings FOR ALL USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+) WITH CHECK (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'manager')
+  OR public.has_role(tenant_id, 'financial')
+);
 `;

@@ -9,11 +9,14 @@ import {
   X,
   CreditCard,
   Calendar,
+  FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import { useRetailData, getClientFinancials } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
-import { Client, PaymentMethod } from '../../types';
-import { daysUntilYMD, formatCurrencyBRL, formatDateBR } from '../../lib/adminHelpers';
+import { Client, ManualReceivable, PaymentMethod } from '../../types';
+import { daysUntilYMD, formatCurrencyBRL, formatDateBR, getTodayYMD } from '../../lib/adminHelpers';
+import { exportToCsv } from '../../lib/financeHelpers';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
 
 type ReceivableFilter = 'open' | 'overdue' | 'upcoming' | 'paid' | 'all';
@@ -46,18 +49,39 @@ function parseDecimalBR(raw: string): number {
 }
 
 export const ReceivablesView: React.FC = () => {
-  const { clients, sales, recordClientPayment, addClientDebt } = useRetailData();
+  const {
+    clients,
+    sales,
+    manualReceivables,
+    recordClientPayment,
+    addClientDebt,
+    addManualReceivable,
+    receiveManualReceivable,
+    deleteManualReceivable,
+  } = useRetailData();
   const { currentTenant } = useAuth();
 
+  const todayYMD = getTodayYMD();
   const [filter, setFilter] = useState<ReceivableFilter>('open');
   const [search, setSearch] = useState('');
 
   // Modal de Baixa (Recebimento)
   const [payClient, setPayClient] = useState<Client | null>(null);
+  const [payManual, setPayManual] = useState<ManualReceivable | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('pix');
   const [payDescription, setPayDescription] = useState('');
   const [payError, setPayError] = useState<string | null>(null);
+
+  // Modal de Novo Recebível Manual
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [mClientId, setMClientId] = useState('');
+  const [mClientName, setMClientName] = useState('');
+  const [mOrigin, setMOrigin] = useState('Venda fora do PDV');
+  const [mDesc, setMDesc] = useState('');
+  const [mAmount, setMAmount] = useState('');
+  const [mDueDate, setMDueDate] = useState(todayYMD);
+  const [mError, setMError] = useState<string | null>(null);
 
   // Modal de Novo Lançamento (A Receber)
   const [chargeClient, setChargeClient] = useState<Client | null>(null);
@@ -158,6 +182,7 @@ export const ReceivablesView: React.FC = () => {
 
   const openPayModal = (client: Client) => {
     const fin = getClientFinancials(client);
+    setPayManual(null);
     setPayClient(client);
     setPayAmount(fin.remainingDebt > 0 ? formatDecimalBR(fin.remainingDebt) : '');
     setPayMethod('pix');
@@ -165,19 +190,104 @@ export const ReceivablesView: React.FC = () => {
     setPayError(null);
   };
 
+  const openPayManualModal = (rec: ManualReceivable) => {
+    const remaining = Math.max(0, Number((rec.amount - rec.receivedAmount).toFixed(2)));
+    setPayClient(null);
+    setPayManual(rec);
+    setPayAmount(remaining > 0 ? formatDecimalBR(remaining) : '');
+    setPayMethod('pix');
+    setPayDescription('');
+    setPayError(null);
+  };
+
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payClient) return;
     const parsed = parseDecimalBR(payAmount);
     if (parsed <= 0) {
       setPayError('Informe um valor recebido maior que zero.');
       return;
     }
+    if (payManual) {
+      await receiveManualReceivable(payManual.id, {
+        amount: parsed,
+        date: todayYMD,
+        method: payMethod,
+        note: payDescription.trim() || `Recebimento via ${payMethod.toUpperCase()}`,
+      });
+      setPayManual(null);
+      return;
+    }
+    if (!payClient) return;
     await recordClientPayment(payClient.id, parsed, {
       paymentMethod: payMethod,
       description: payDescription.trim() || `Recebimento via ${payMethod.toUpperCase()}`,
     });
     setPayClient(null);
+  };
+
+  const handleCreateManualReceivable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMError(null);
+    const chosen = clients.find(c => c.id === mClientId);
+    const finalName = chosen?.name || mClientName.trim();
+    const parsed = parseDecimalBR(mAmount);
+    if (!finalName) {
+      setMError('Informe ou selecione o cliente.');
+      return;
+    }
+    if (!mDesc.trim()) {
+      setMError('Informe a descrição.');
+      return;
+    }
+    if (parsed <= 0) {
+      setMError('Informe um valor maior que zero.');
+      return;
+    }
+    await addManualReceivable({
+      clientId: chosen?.id,
+      clientName: finalName,
+      description: mDesc.trim(),
+      origin: mOrigin.trim() || 'Venda fora do PDV',
+      amount: parsed,
+      dueDate: mDueDate || todayYMD,
+    });
+    setIsManualModalOpen(false);
+    setMClientId('');
+    setMClientName('');
+    setMDesc('');
+    setMAmount('');
+    setMOrigin('Venda fora do PDV');
+  };
+
+  const handleExportCsv = () => {
+    const rows: (string | number)[][] = [
+      ...filteredList.map(({ client, fin, isOpen, isOverdue, saleOrigin }) => [
+        client.name,
+        saleOrigin,
+        client.paymentDueDate ? formatDateBR(client.paymentDueDate) : '',
+        formatDecimalBR(fin.totalDebt),
+        formatDecimalBR(fin.totalPaid),
+        formatDecimalBR(fin.remainingDebt),
+        isOverdue ? 'Vencido' : isOpen ? 'Em aberto' : 'Quitado',
+      ]),
+      ...manualReceivables.map(r => {
+        const rem = Math.max(0, r.amount - r.receivedAmount);
+        return [
+          r.clientName,
+          r.origin,
+          formatDateBR(r.dueDate),
+          formatDecimalBR(r.amount),
+          formatDecimalBR(r.receivedAmount),
+          formatDecimalBR(rem),
+          rem <= 0 ? 'Quitado' : r.dueDate < todayYMD ? 'Vencido' : 'Em aberto',
+        ];
+      }),
+    ];
+    exportToCsv(
+      `contas-a-receber-${todayYMD}.csv`,
+      ['Cliente', 'Origem/Venda', 'Vencimento', 'Valor (R$)', 'Recebido (R$)', 'Saldo (R$)', 'Situação'],
+      rows
+    );
   };
 
   const openChargeModal = (client: Client) => {
@@ -327,6 +437,28 @@ export const ReceivablesView: React.FC = () => {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Exportar Excel/CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMError(null);
+              setIsManualModalOpen(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Novo Recebível Manual</span>
+          </button>
         </div>
       </div>
 
@@ -583,8 +715,80 @@ export const ReceivablesView: React.FC = () => {
             })}
           </div>
 
+      {/* Recebíveis Manuais (Vendas fora do PDV / outros) */}
+      {manualReceivables.length > 0 && (
+        <div className="bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <h3 className="text-xs font-extrabold text-slate-900 dark:text-white uppercase tracking-wider">
+              Recebíveis Manuais ({manualReceivables.length})
+            </h3>
+            <span className="text-[11px] text-slate-400">Vendas fora do PDV e avulsos</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-[#080B14] border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-4">Cliente</th>
+                  <th className="py-3 px-3">Origem / Descrição</th>
+                  <th className="py-3 px-3">Vencimento</th>
+                  <th className="py-3 px-3 text-right">Valor</th>
+                  <th className="py-3 px-3 text-right">Recebido</th>
+                  <th className="py-3 px-3 text-right">Saldo</th>
+                  <th className="py-3 px-4 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {manualReceivables.map(rec => {
+                  const rem = Math.max(0, Number((rec.amount - rec.receivedAmount).toFixed(2)));
+                  return (
+                    <tr key={rec.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">{rec.clientName}</td>
+                      <td className="py-3 px-3">
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold mr-1.5">
+                          {rec.origin}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-300">{rec.description}</span>
+                      </td>
+                      <td className="py-3 px-3 font-mono whitespace-nowrap">{formatDateBR(rec.dueDate)}</td>
+                      <td className="py-3 px-3 text-right font-mono">{formatCurrencyBRL(rec.amount)}</td>
+                      <td className="py-3 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">
+                        {formatCurrencyBRL(rec.receivedAmount)}
+                      </td>
+                      <td className={`py-3 px-3 text-right font-mono font-extrabold ${rem > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                        {formatCurrencyBRL(rem)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {rem > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openPayManualModal(rec)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Registrar recebimento
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => deleteManualReceivable(rec.id)}
+                            className="p-1.5 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-500/10 cursor-pointer"
+                            title="Excluir"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Modal: Dar Baixa */}
-      {payClient && (
+      {(payClient || payManual) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
           <form
             onSubmit={handleConfirmPayment}
@@ -595,11 +799,16 @@ export const ReceivablesView: React.FC = () => {
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                   Registrar Recebimento
                 </h3>
-                <p className="text-[11px] text-slate-400">{payClient.name}</p>
+                <p className="text-[11px] text-slate-400">
+                  {payManual ? payManual.clientName : payClient?.name}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setPayClient(null)}
+                onClick={() => {
+                  setPayClient(null);
+                  setPayManual(null);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -615,7 +824,11 @@ export const ReceivablesView: React.FC = () => {
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex justify-between">
               <span className="text-slate-500">Saldo em aberto:</span>
               <strong className="font-mono text-amber-500">
-                {formatCurrencyBRL(getClientFinancials(payClient).remainingDebt)}
+                {formatCurrencyBRL(
+                  payManual
+                    ? Math.max(0, payManual.amount - payManual.receivedAmount)
+                    : getClientFinancials(payClient!).remainingDebt
+                )}
               </strong>
             </div>
 
@@ -627,20 +840,24 @@ export const ReceivablesView: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      setPayAmount(
-                        formatDecimalBR(getClientFinancials(payClient).remainingDebt * 0.5)
-                      )
-                    }
+                    onClick={() => {
+                      const bal = payManual
+                        ? Math.max(0, payManual.amount - payManual.receivedAmount)
+                        : getClientFinancials(payClient!).remainingDebt;
+                      setPayAmount(formatDecimalBR(bal * 0.5));
+                    }}
                     className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
                   >
                     50%
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      setPayAmount(formatDecimalBR(getClientFinancials(payClient).remainingDebt))
-                    }
+                    onClick={() => {
+                      const bal = payManual
+                        ? Math.max(0, payManual.amount - payManual.receivedAmount)
+                        : getClientFinancials(payClient!).remainingDebt;
+                      setPayAmount(formatDecimalBR(bal));
+                    }}
                     className="px-2 py-0.5 rounded bg-emerald-500/15 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer"
                   >
                     Quitar tudo
@@ -796,6 +1013,145 @@ export const ReceivablesView: React.FC = () => {
                 className="px-5 py-2 rounded-xl bg-app-primary hover:bg-app-primary-hover text-white font-bold cursor-pointer"
               >
                 Salvar Lançamento
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Novo Recebível Manual */}
+      {isManualModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <form
+            onSubmit={handleCreateManualReceivable}
+            className="w-full max-w-md bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Novo Recebível Manual
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsManualModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {mError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500">
+                {mError}
+              </div>
+            )}
+
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Cliente cadastrado (opcional)
+              </label>
+              <select
+                value={mClientId}
+                onChange={e => {
+                  const id = e.target.value;
+                  setMClientId(id);
+                  const found = clients.find(c => c.id === id);
+                  if (found) setMClientName(found.name);
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700"
+              >
+                <option value="">Outro / digitar nome abaixo</option>
+                {clients.map(c => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Nome do cliente / pagador *
+              </label>
+              <input
+                type="text"
+                required
+                value={mClientName}
+                onChange={e => setMClientName(e.target.value)}
+                placeholder="Ex: Juliana Mendes"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Valor (R$) *
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={mAmount}
+                  onChange={e => setMAmount(e.target.value.replace(/[^\d.,]/g, ''))}
+                  onBlur={() => setMAmount(mAmount ? formatDecimalBR(parseDecimalBR(mAmount)) : '')}
+                  placeholder="0,00"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Vencimento *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={mDueDate}
+                  onChange={e => setMDueDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Origem
+              </label>
+              <input
+                type="text"
+                value={mOrigin}
+                onChange={e => setMOrigin(e.target.value)}
+                placeholder="Ex: Venda fora do PDV"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Descrição *
+              </label>
+              <input
+                type="text"
+                required
+                value={mDesc}
+                onChange={e => setMDesc(e.target.value)}
+                placeholder="Ex: Venda feita pelo WhatsApp"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsManualModalOpen(false)}
+                className="px-4 py-2 rounded-xl font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+              >
+                Salvar Recebível
               </button>
             </div>
           </form>

@@ -21,6 +21,7 @@ import {
   Moon,
   LogOut,
   Wallet,
+  TrendingUp,
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -91,6 +92,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           badgeTone: todayBirthdays.length > 0 ? 'warning' : 'primary',
         },
         { id: 'credit', label: 'Crediário & A Prazo', icon: CreditCard },
+        {
+          id: 'finance',
+          label: 'Financeiro',
+          icon: TrendingUp,
+          requiredRoles: ['owner', 'manager', 'financial'],
+        },
         { id: 'receivables', label: 'Contas a Receber', icon: DollarSign },
       ],
     },

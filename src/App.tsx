@@ -36,6 +36,7 @@ import { SalesHistoryView } from './features/sales/SalesHistoryView';
 import { ReceivablesView } from './features/receivables/ReceivablesView';
 import { CrediarioView } from './features/crediario/CrediarioView';
 import { CashRegisterView } from './features/cash/CashRegisterView';
+import { FinanceView } from './features/finance/FinanceView';
 
 import { AppNavigationRoute } from './types';
 import {
@@ -179,6 +180,8 @@ function AppContent() {
         return <StockView />;
       case 'sales':
         return <SalesHistoryView onNavigate={setCurrentRoute} />;
+      case 'finance':
+        return <FinanceView onNavigate={setCurrentRoute} />;
       case 'receivables':
         return <ReceivablesView />;
       case 'clients':

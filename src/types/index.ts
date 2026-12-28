@@ -409,6 +409,11 @@ export interface Sale {
   storeCreditUsed?: number; // Crédito de troca abatido na venda
   total: number;
   paymentMethod: PaymentMethod;
+  installments?: number;
+  feePercent?: number;
+  feeAmount?: number;
+  netAmount?: number;
+  expectedSettlementDate?: string; // YYYY-MM-DD (data prevista de recebimento)
   paymentDueDate?: string; // YYYY-MM-DD (para vendas no crediário)
   amountPaid?: number;
   change?: number;
@@ -421,3 +426,63 @@ export interface Sale {
   createdAt: string;
 }
 
+// ==============================================================================
+// MÓDULO FINANCEIRO (CONTAS A PAGAR, RECEBÍVEIS MANUAIS, TAXAS, FLUXO, DRE)
+// ==============================================================================
+
+export type PayableStatus = 'open' | 'overdue' | 'paid';
+export type PayableRecurrence = 'none' | 'monthly';
+
+export interface AccountPayable {
+  id: string;
+  tenantId: string;
+  description: string;
+  category: string;
+  supplier?: string;
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  recurrence: PayableRecurrence;
+  status: 'open' | 'paid'; // 'overdue' é calculado dinamicamente pela data de vencimento
+  paidDate?: string; // YYYY-MM-DD
+  paidAt?: string; // ISO
+  paidMethod?: PaymentMethod;
+  notes?: string;
+  createdByName?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ManualReceivablePayment {
+  id: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  method: PaymentMethod;
+  note?: string;
+  createdAt: string;
+}
+
+export interface ManualReceivable {
+  id: string;
+  tenantId: string;
+  clientId?: string;
+  clientName: string;
+  description: string;
+  origin: string; // ex.: "Venda fora do PDV"
+  amount: number;
+  receivedAmount: number;
+  dueDate: string; // YYYY-MM-DD
+  status: 'open' | 'paid';
+  payments: ManualReceivablePayment[];
+  createdByName?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type PaymentFeeRuleId = 'debito' | 'credito_vista' | 'credito_parcelado' | 'pix';
+
+export interface PaymentFeeRule {
+  id: PaymentFeeRuleId;
+  label: string;
+  feePercent: number;
+  settlementDays: number;
+}
