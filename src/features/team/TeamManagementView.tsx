@@ -7,7 +7,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { RoleCode, TenantMember } from '../../types';
 
-type StaffRoleCode = Exclude<RoleCode, 'client'>;
+type StaffRoleCode = Exclude<RoleCode, 'client' | 'partner'>;
 
 const ROLES_INFO: Record<StaffRoleCode, { name: string; desc: string; badgeColor: string }> = {
   owner: {
@@ -50,7 +50,7 @@ const ROLES_INFO: Record<StaffRoleCode, { name: string; desc: string; badgeColor
 const STAFF_ROLE_KEYS = Object.keys(ROLES_INFO) as StaffRoleCode[];
 
 const getStaffRoleInfo = (roleCode: RoleCode) =>
-  roleCode === 'client' ? ROLES_INFO.sales : ROLES_INFO[roleCode] || ROLES_INFO.sales;
+  roleCode === 'client' || roleCode === 'partner' ? ROLES_INFO.sales : ROLES_INFO[roleCode] || ROLES_INFO.sales;
 
 export const TeamManagementView: React.FC = () => {
   const { 

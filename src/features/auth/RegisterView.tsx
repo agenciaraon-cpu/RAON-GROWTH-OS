@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   User, Mail, Lock, Eye, EyeOff, ArrowRight, 
-  Store, Phone, ArrowLeft, Palette, Sparkles, AlertCircle, Calendar
+  Store, Phone, ArrowLeft, Palette, Sparkles, AlertCircle, Calendar, Handshake, CheckCircle2, MapPin, FileText
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ColorThemePicker } from '../../components/common/ColorThemePicker';
 import { useTheme } from '../../context/ThemeContext';
 import { PlansModal } from './PlansModal';
+import { extractRefCodeFromUrl, formatCPF } from '../../lib/partnerHelpers';
 import {
   BillingCycle,
   formatPlanPriceBRL,
@@ -31,7 +32,7 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
   onSwitchToLogin,
   onSuccessRegister,
 }) => {
-  const { register, isLoading } = useAuth();
+  const { register, findPartnerByCode, isLoading } = useAuth();
   const { colorThemeOption } = useTheme();
   const [localPlan, setLocalPlan] = useState<SelectedPlanState>(() => selectedPlan || loadSelectedPlan());
   const [isPlansModalOpen, setIsPlansModalOpen] = useState(false);
@@ -44,10 +45,37 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [storeName, setStoreName] = useState('');
   const [storeWhatsApp, setStoreWhatsApp] = useState('');
+  const [ownerCpf, setOwnerCpf] = useState('');
+  const [city, setCity] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Vínculo de parceiro (?ref=CODIGO ou preenchimento manual opcional)
+  const [referralCode, setReferralCode] = useState('');
+  const [isReferralLocked, setIsReferralLocked] = useState(false);
+  const [lockedPartnerName, setLockedPartnerName] = useState<string | null>(null);
+
+  useEffect(() => {
+    const urlRef = extractRefCodeFromUrl();
+    if (!urlRef) return;
+    const found = findPartnerByCode(urlRef);
+    // Só trava e exibe vínculo se parceiro existir e estiver ATIVO
+    if (found && found.status === 'active') {
+      setReferralCode(found.referralCode);
+      setIsReferralLocked(true);
+      setLockedPartnerName(found.fullName);
+    }
+  }, [findPartnerByCode]);
+
+  const manualCodeTrimmed = referralCode.trim().toUpperCase();
+  const manualMatchPartner = !isReferralLocked && manualCodeTrimmed ? findPartnerByCode(manualCodeTrimmed) : null;
+  const manualCodeStatus: 'empty' | 'valid' | 'invalid' = !manualCodeTrimmed
+    ? 'empty'
+    : manualMatchPartner && manualMatchPartner.status === 'active'
+    ? 'valid'
+    : 'invalid';
 
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -101,6 +129,10 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
       email: email.trim().toLowerCase(),
       password,
       birthDate: birthDate || undefined,
+      ownerCpf: ownerCpf.trim() || undefined,
+      city: city.trim() || undefined,
+      referralCode:
+        isReferralLocked || manualCodeStatus === 'valid' ? manualCodeTrimmed : undefined,
       storeColor: colorThemeOption.hex,
       planId: activePlan.planId,
       billingCycle: activePlan.billingCycle,
@@ -171,6 +203,17 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
               <span className="text-[9px] text-slate-400">/mês</span>
             </div>
           </div>
+
+          {/* Banner de indicação quando acessado por link ?ref=CODIGO válido e ativo */}
+          {isReferralLocked && lockedPartnerName && (
+            <div className="mt-3 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2.5 text-emerald-800 dark:text-emerald-300">
+              <Handshake className="w-4 h-4 shrink-0" />
+              <p className="text-xs font-semibold">
+                Você foi indicado por <strong>{lockedPartnerName}</strong> (código{' '}
+                <span className="font-mono font-bold">{referralCode}</span>).
+              </p>
+            </div>
+          )}
         </div>
 
         {errorMessage && (
@@ -254,20 +297,89 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
             </div>
           </div>
 
-          {/* Data de Nascimento do Responsável */}
+          {/* Data de Nascimento, CPF e Cidade/UF */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                CPF <span className="text-slate-400 font-normal">(opcional)</span>
+              </label>
+              <div className="relative">
+                <FileText className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="text"
+                  placeholder="000.000.000-00"
+                  value={ownerCpf}
+                  onChange={e => setOwnerCpf(formatCPF(e.target.value))}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#345CF3] outline-hidden font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Cidade / UF <span className="text-slate-400 font-normal">(opcional)</span>
+              </label>
+              <div className="relative">
+                <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="text"
+                  placeholder="Ex: Salvador/BA"
+                  value={city}
+                  onChange={e => setCity(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#345CF3] outline-hidden"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Nascimento <span className="text-slate-400 font-normal">(opcional)</span>
+              </label>
+              <div className="relative">
+                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="date"
+                  value={birthDate}
+                  onChange={e => setBirthDate(e.target.value)}
+                  className="w-full pl-9 pr-2 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#345CF3] outline-hidden font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Código do Parceiro */}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Data de Nascimento do Responsável <span className="text-slate-400 font-normal">(opcional)</span>
+              Código do parceiro <span className="text-slate-400 font-normal">(se alguém te indicou)</span>
             </label>
             <div className="relative">
-              <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Handshake className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
               <input
-                type="date"
-                value={birthDate}
-                onChange={e => setBirthDate(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:border-[#345CF3] outline-hidden font-mono"
+                type="text"
+                readOnly={isReferralLocked}
+                disabled={isReferralLocked}
+                placeholder="Ex: MARIA4832"
+                value={referralCode}
+                onChange={e => setReferralCode(e.target.value.toUpperCase())}
+                className={`w-full pl-10 pr-4 py-2.5 rounded-xl border text-xs font-mono uppercase outline-hidden ${
+                  isReferralLocked
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed'
+                    : 'bg-slate-50 dark:bg-[#080B14] border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:border-[#345CF3]'
+                }`}
               />
             </div>
+            {!isReferralLocked && manualCodeStatus === 'valid' && manualMatchPartner && (
+              <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Indicação confirmada: {manualMatchPartner.fullName}</span>
+              </p>
+            )}
+            {!isReferralLocked && manualCodeStatus === 'invalid' && (
+              <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Código não encontrado ou inativo. Você pode continuar seu cadastro normalmente sem código.</span>
+              </p>
+            )}
           </div>
 
           {/* Senha e Confirmar Senha */}

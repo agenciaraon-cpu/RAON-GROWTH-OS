@@ -23,6 +23,8 @@ import { CompanySettingsView } from './features/tenants/CompanySettingsView';
 import { CreateTenantModal } from './features/tenants/CreateTenantModal';
 import { TeamManagementView } from './features/team/TeamManagementView';
 import { SuperAdminShell } from './features/admin/SuperAdminShell';
+import { PartnerRegisterView } from './features/partner/PartnerRegisterView';
+import { PartnerDashboardView } from './features/partner/PartnerDashboardView';
 import { SupportView } from './features/support/SupportView';
 import { UnderConstructionView } from './features/future-modules/UnderConstructionView';
 
@@ -56,6 +58,7 @@ function AppContent() {
     hasPaidAccess,
     isAccessBlocked,
     isPlatformAdmin,
+    isPartner,
     isAdminPreviewingClient,
     exitClientPreview,
   } = useAuth();
@@ -65,9 +68,16 @@ function AppContent() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Auth sub-screens
-  const isAutoStoreRegistration = typeof window !== 'undefined' && window.location.search.includes('cadastro=loja');
-  const [authScreen, setAuthScreen] = useState<'login' | 'register'>(
-    isAutoStoreRegistration ? 'register' : 'login'
+  const searchParams = typeof window !== 'undefined' ? window.location.search : '';
+  const isAutoStoreRegistration =
+    searchParams.includes('cadastro=loja') || searchParams.includes('ref=');
+  const isAutoPartnerRegistration = searchParams.includes('cadastro=parceiro');
+  const [authScreen, setAuthScreen] = useState<'login' | 'register' | 'partner_register'>(
+    isAutoPartnerRegistration
+      ? 'partner_register'
+      : isAutoStoreRegistration
+      ? 'register'
+      : 'login'
   );
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlanState>(() => loadSelectedPlan());
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
@@ -107,6 +117,7 @@ function AppContent() {
         {authScreen === 'login' ? (
           <LoginView
             onSwitchToRegister={() => setAuthScreen('register')}
+            onSwitchToPartnerRegister={() => setAuthScreen('partner_register')}
             onSelectPlan={(planId: VarejouPlanId, billingCycle: BillingCycle) => {
               const next = { planId, billingCycle };
               saveSelectedPlan(next);
@@ -115,6 +126,11 @@ function AppContent() {
             }}
             onOpenForgotPassword={() => setIsForgotPasswordOpen(true)}
             onOpenSupabaseSetup={() => setIsSupabaseSetupOpen(true)}
+          />
+        ) : authScreen === 'partner_register' ? (
+          <PartnerRegisterView
+            onSwitchToLogin={() => setAuthScreen('login')}
+            onSuccessEnterDashboard={() => {}}
           />
         ) : (
           <RegisterView
@@ -148,6 +164,11 @@ function AppContent() {
   // Quando em "Visão do Cliente", exibe todo o aplicativo completo com a barra superior de retorno.
   if (isPlatformAdmin && !isAdminPreviewingClient) {
     return <SuperAdminShell />;
+  }
+
+  // Painel Exclusivo do Parceiro — sem acesso a dados internos das lojas
+  if (isPartner) {
+    return <PartnerDashboardView />;
   }
 
   // Bloqueio manual pelo Gestor Máximo (impede acesso até liberação; nunca bloqueia Super Admin em preview)

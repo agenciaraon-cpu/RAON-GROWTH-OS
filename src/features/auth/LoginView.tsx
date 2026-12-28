@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Lock, Mail, Eye, EyeOff, ArrowRight, 
-  Sparkles, Palette, ExternalLink
+  Sparkles, Palette, ExternalLink, Handshake
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { WhatsAppIcon } from '../../components/icons/WhatsAppIcon';
@@ -16,6 +16,7 @@ import {
 
 interface LoginViewProps {
   onSwitchToRegister: () => void;
+  onSwitchToPartnerRegister?: () => void;
   onSelectPlan?: (planId: VarejouPlanId, billingCycle: BillingCycle) => void;
   onOpenForgotPassword: () => void;
   onOpenSupabaseSetup: () => void;
@@ -23,6 +24,7 @@ interface LoginViewProps {
 
 export const LoginView: React.FC<LoginViewProps> = ({
   onSwitchToRegister,
+  onSwitchToPartnerRegister,
   onSelectPlan,
   onOpenForgotPassword,
 }) => {
@@ -337,6 +339,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
+
+            {onSwitchToPartnerRegister && (
+              <button
+                type="button"
+                onClick={onSwitchToPartnerRegister}
+                className="mt-3 w-full py-2.5 px-4 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 hover:border-amber-500/60 text-slate-700 dark:text-slate-200 font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Handshake className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>Indique lojas: 30% recorrente (R$ 8,97/mês) via Pix</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -2,7 +2,7 @@
 // Varejou — Definições de Tipos TypeScript
 // ==============================================================================
 
-export type RoleCode = 'owner' | 'admin' | 'manager' | 'cashier' | 'sales' | 'stock' | 'financial' | 'client';
+export type RoleCode = 'owner' | 'admin' | 'manager' | 'cashier' | 'sales' | 'stock' | 'financial' | 'client' | 'partner';
 
 export interface Profile {
   id: string;
@@ -12,8 +12,10 @@ export interface Profile {
   avatarUrl?: string | null;
   phone?: string | null;
   birthDate?: string; // YYYY-MM-DD
+  cpf?: string;
   isPlatformAdmin?: boolean;
-  accountRole?: 'admin' | 'client';
+  accountRole?: 'admin' | 'client' | 'partner';
+  partnerId?: string;
   paymentStatus?: 'pending' | 'confirmed';
   planId?: 'varejou';
   billingCycle?: 'monthly';
@@ -42,6 +44,11 @@ export interface Tenant {
   accentColor?: string;
   ownerName?: string;
   ownerEmail?: string;
+  ownerCpf?: string;
+  city?: string;
+  partnerId?: string | null;
+  partnerCode?: string;
+  partnerName?: string;
   isBlocked?: boolean;
   blockedAt?: string;
   blockedReason?: string;
@@ -54,7 +61,12 @@ export interface ManagedStoreRecord {
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string;
+  ownerCpf?: string;
   ownerBirthDate?: string; // YYYY-MM-DD
+  city?: string;
+  partnerId?: string | null;
+  partnerCode?: string;
+  partnerName?: string;
   planName?: string;
   monthlyFee?: number;
   dueDate?: string; // YYYY-MM-DD (data de vencimento da assinatura)
@@ -221,6 +233,7 @@ export type AppNavigationRoute =
   | 'raon_admin'
   | 'admin_overview'
   | 'admin_clients'
+  | 'admin_partners'
   | 'admin_finance'
   | 'admin_due_dates'
   | 'admin_birthdays'
@@ -486,3 +499,103 @@ export interface PaymentFeeRule {
   feePercent: number;
   settlementDays: number;
 }
+
+// ==============================================================================
+// PROGRAMA DE PARCEIROS E COMISSÕES
+// ==============================================================================
+
+export type PartnerStatus = 'active' | 'paused' | 'terminated';
+export type PixKeyType = 'cpf' | 'cnpj' | 'email' | 'phone' | 'random';
+
+export interface PartnerRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  cpf: string;
+  whatsapp: string;
+  email: string;
+  cityState: string; // ex.: "Salvador/BA"
+  pixKeyType: PixKeyType;
+  pixKeyValue: string;
+  pixHolderName: string;
+  referralCode: string; // ex.: "MARIA4832"
+  status: PartnerStatus;
+  termsAcceptedAt: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PartnerCommissionType = 'commission' | 'reversal';
+export type PartnerCommissionStatus = 'available' | 'paid' | 'reversed';
+
+export interface PartnerCommission {
+  id: string;
+  partnerId: string;
+  partnerCode: string;
+  partnerName: string;
+  tenantId: string;
+  storeName: string;
+  paymentRefId?: string;
+  referenceMonth: string; // YYYY-MM
+  referenceDate: string; // YYYY-MM-DD
+  type: PartnerCommissionType;
+  baseAmount: number;
+  percent: number;
+  amount: number; // positivo para comissão, negativo para estorno
+  status: PartnerCommissionStatus;
+  payoutId?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface PartnerPayout {
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  partnerCpf: string;
+  partnerCode: string;
+  amount: number;
+  pixKeyType: PixKeyType;
+  pixKeyValue: string;
+  pixHolderName: string;
+  periodLabel: string; // ex.: "12/2026" ou "2026-10 a 2026-12"
+  paidDate: string; // YYYY-MM-DD
+  paidByName: string;
+  commissionIds: string[];
+  notes?: string;
+  createdAt: string;
+}
+
+export interface PartnerProgramSettings {
+  commissionPercent: number; // padrão 30
+  minPayoutAmount: number; // padrão 50
+  payoutDay: number; // padrão 10
+  allowNewSignups: boolean; // padrão true
+  termsText: string;
+  updatedAt: string;
+}
+
+export type PartnerAuditAction =
+  | 'partner_created'
+  | 'partner_status_changed'
+  | 'partner_link_updated'
+  | 'commission_percent_changed'
+  | 'program_settings_changed'
+  | 'commission_generated'
+  | 'commission_reversed'
+  | 'payout_marked_paid'
+  | 'partner_pix_updated';
+
+export interface PartnerAuditEntry {
+  id: string;
+  action: PartnerAuditAction;
+  actorName: string;
+  actorEmail?: string;
+  targetType: 'partner' | 'store' | 'settings' | 'commission' | 'payout';
+  targetId?: string;
+  targetLabel?: string;
+  details: string;
+  createdAt: string;
+}
+

@@ -32,6 +32,7 @@ const ROUTE_LABELS: Record<AppNavigationRoute, string> = {
   raon_admin: 'Painel Super Admin',
   admin_overview: 'Dashboard Admin',
   admin_clients: 'Clientes & Lojas',
+  admin_partners: 'Parceiros',
   admin_finance: 'Financeiro',
   admin_due_dates: 'Vencimentos',
   admin_birthdays: 'Aniversariantes',

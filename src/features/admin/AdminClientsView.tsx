@@ -13,6 +13,9 @@ import {
   Cake,
   Users,
   Eye,
+  Handshake,
+  X,
+  AlertCircle,
 } from 'lucide-react';
 import { ManagedStoreRecord } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -46,9 +49,13 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
   onDeleteClient,
   onPreviewClient,
 }) => {
-  const { managedStores, toggleStoreBlock, adminSettings } = useAuth();
+  const { managedStores, partners, toggleStoreBlock, adminSettings, adminUpdateStorePartner } = useAuth();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ClientFilter>('all');
+  const [partnerEditStore, setPartnerEditStore] = useState<ManagedStoreRecord | null>(null);
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string>('');
+  const [partnerEditReason, setPartnerEditReason] = useState('');
+  const [partnerEditError, setPartnerEditError] = useState<string | null>(null);
 
   const enriched = useMemo(
     () => managedStores.map(rec => ({ rec, health: getClientHealth(rec) })),
@@ -211,6 +218,12 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
                               <span>Nasc.: {formatDateBR(rec.ownerBirthDate)}</span>
                             </p>
                           )}
+                          {rec.partnerCode && (
+                            <p className="text-[10px] text-emerald-700 dark:text-emerald-400 mt-0.5 flex items-center gap-1 font-mono">
+                              <Handshake className="w-3 h-3" />
+                              <span>Ind.: {rec.partnerCode}</span>
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-4 align-top">
                           <p className="text-[11px] text-slate-700 dark:text-slate-300">{rec.ownerEmail}</p>
@@ -294,6 +307,19 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
                                 <Lock className="w-3.5 h-3.5" />
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPartnerEditStore(rec);
+                                setSelectedPartnerId(rec.partnerId || '');
+                                setPartnerEditReason('');
+                                setPartnerEditError(null);
+                              }}
+                              title="Vincular / corrigir parceiro indicador (com auditoria)"
+                              className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white transition cursor-pointer"
+                            >
+                              <Handshake className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => onEditClient(rec)}
@@ -466,6 +492,99 @@ export const AdminClientsView: React.FC<AdminClientsViewProps> = ({
             })}
           </div>
         </>
+      )}
+
+      {/* Super Admin Partner Link Correction Modal */}
+      {partnerEditStore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Vínculo de Parceiro Indicador
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {partnerEditStore.tenant.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartnerEditStore(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                setPartnerEditError(null);
+                const res = adminUpdateStorePartner(
+                  partnerEditStore.tenant.id,
+                  selectedPartnerId || null,
+                  partnerEditReason.trim() || undefined
+                );
+                if (!res.success) {
+                  setPartnerEditError(res.error || 'Não foi possível alterar o vínculo.');
+                  return;
+                }
+                setPartnerEditStore(null);
+              }}
+              className="p-5 space-y-3 text-xs"
+            >
+              {partnerEditError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{partnerEditError}</span>
+                </div>
+              )}
+              <p className="text-slate-600 dark:text-slate-300">
+                Apenas o Super Admin pode corrigir este vínculo. Toda alteração é gravada permanentemente no registro de auditoria.
+              </p>
+              <div>
+                <label className="block font-semibold mb-1">Parceiro Vinculado</label>
+                <select
+                  value={selectedPartnerId}
+                  onChange={e => setSelectedPartnerId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-hidden"
+                >
+                  <option value="">Sem parceiro indicador</option>
+                  {partners.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.referralCode}) — {p.status}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Motivo da correção *</label>
+                <input
+                  type="text"
+                  required
+                  value={partnerEditReason}
+                  onChange={e => setPartnerEditReason(e.target.value)}
+                  placeholder="Ex: Cliente esqueceu de usar o link no cadastro"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-hidden"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setPartnerEditStore(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                >
+                  Salvar Vínculo
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

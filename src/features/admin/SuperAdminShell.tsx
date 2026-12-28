@@ -14,6 +14,7 @@ import {
   ChevronRight,
   ShieldCheck,
   Eye,
+  Handshake,
 } from 'lucide-react';
 import { AppNavigationRoute, ManagedStoreRecord } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +22,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { categorizeOwnerBirthdays, getClientHealth } from '../../lib/adminHelpers';
 import { AdminOverviewView } from './AdminOverviewView';
 import { AdminClientsView } from './AdminClientsView';
+import { AdminPartnersView } from './AdminPartnersView';
 import { AdminFinanceView } from './AdminFinanceView';
 import { AdminDueDatesView } from './AdminDueDatesView';
 import { AdminBirthdaysView } from './AdminBirthdaysView';
@@ -36,6 +38,7 @@ import { ProfileView } from '../profile/ProfileView';
 type AdminRoute =
   | 'admin_overview'
   | 'admin_clients'
+  | 'admin_partners'
   | 'admin_finance'
   | 'admin_due_dates'
   | 'admin_birthdays'
@@ -45,6 +48,7 @@ export const SuperAdminShell: React.FC = () => {
   const {
     currentUser,
     managedStores,
+    partners,
     adminSettings,
     logout,
     refreshManagedStores,
@@ -85,6 +89,7 @@ export const SuperAdminShell: React.FC = () => {
   const navItems: { id: AdminRoute; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'admin_overview', label: 'Dashboard', shortLabel: 'Início', icon: LayoutDashboard },
     { id: 'admin_clients', label: 'Clientes & Lojas', shortLabel: 'Clientes', icon: Users, badge: badgeCounts.clients || undefined },
+    { id: 'admin_partners', label: 'Parceiros', shortLabel: 'Parceiros', icon: Handshake, badge: partners.length || undefined },
     { id: 'admin_finance', label: 'Financeiro', shortLabel: 'Financeiro', icon: DollarSign },
     { id: 'admin_due_dates', label: 'Vencimentos', shortLabel: 'Vencim.', icon: CalendarClock, badge: badgeCounts.attention || undefined },
     { id: 'admin_birthdays', label: 'Aniversariantes', shortLabel: 'Anivers.', icon: Cake, badge: badgeCounts.bdaysMonth || undefined },
@@ -95,6 +100,7 @@ export const SuperAdminShell: React.FC = () => {
     if (
       next === 'admin_overview' ||
       next === 'admin_clients' ||
+      next === 'admin_partners' ||
       next === 'admin_finance' ||
       next === 'admin_due_dates' ||
       next === 'admin_birthdays' ||
@@ -140,6 +146,8 @@ export const SuperAdminShell: React.FC = () => {
             onPreviewClient={rec => enterClientPreview(rec.tenant.id)}
           />
         );
+      case 'admin_partners':
+        return <AdminPartnersView />;
       case 'admin_finance':
         return <AdminFinanceView />;
       case 'admin_due_dates':

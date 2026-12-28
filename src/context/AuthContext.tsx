@@ -10,9 +10,23 @@ import {
   AdminFinancialEntry,
   AdminFinancialMethod,
   AdminSettings,
+  PartnerRecord,
+  PartnerCommission,
+  PartnerPayout,
+  PartnerProgramSettings,
+  PartnerAuditEntry,
+  PartnerStatus,
+  PixKeyType,
 } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { computeNextDueDate, DEFAULT_MONTHLY_FEE, DEFAULT_PLAN_NAME, getTodayYMD } from '../lib/adminHelpers';
+import {
+  DEFAULT_PARTNER_TERMS_TEXT,
+  generateUniquePartnerCode,
+  isValidCPF,
+  onlyDigits,
+  roundMoney,
+} from '../lib/partnerHelpers';
 import {
   BillingCycle,
   getPlanDisplayName,
@@ -29,10 +43,35 @@ export interface RegisterData {
   email: string;
   password?: string;
   birthDate?: string;
+  ownerCpf?: string;
+  city?: string;
+  referralCode?: string;
   storeColor?: string;
   planId?: VarejouPlanId;
   billingCycle?: BillingCycle;
   planPrice?: number;
+}
+
+export interface PartnerRegisterData {
+  fullName: string;
+  cpf: string;
+  whatsapp: string;
+  email: string;
+  cityState: string;
+  pixKeyType: PixKeyType;
+  pixKeyValue: string;
+  pixHolderName: string;
+  password: string;
+  acceptedTerms: boolean;
+  notes?: string;
+}
+
+export interface PartnerSelfUpdateData {
+  whatsapp: string;
+  pixKeyType: PixKeyType;
+  pixKeyValue: string;
+  pixHolderName: string;
+  confirmPassword: string;
 }
 
 export interface AdminCreateClientData {
@@ -40,6 +79,9 @@ export interface AdminCreateClientData {
   storeName: string;
   ownerEmail: string;
   ownerPhone: string;
+  ownerCpf?: string;
+  city?: string;
+  partnerId?: string | null;
   password?: string;
   segment?: string;
   ownerBirthDate?: string;
@@ -57,6 +99,7 @@ export interface AdminUpdateClientData {
   storeName?: string;
   ownerEmail?: string;
   ownerPhone?: string;
+  city?: string;
   segment?: string;
   ownerBirthDate?: string;
   planName?: string;
@@ -90,12 +133,21 @@ interface AuthContextType {
   tenantMembers: TenantMember[];
   tenantSettings: TenantSettings | null;
   isPlatformAdmin: boolean;
+  isPartner: boolean;
+  currentPartner: PartnerRecord | null;
   isAdminPreviewingClient: boolean;
   adminPreviewTenantId: string | null;
   hasPaidAccess: boolean;
   isAccessBlocked: boolean;
   blockedReason?: string;
   invitations: TenantInvitation[];
+
+  // Partner Program State
+  partners: PartnerRecord[];
+  partnerCommissions: PartnerCommission[];
+  partnerPayouts: PartnerPayout[];
+  partnerProgramSettings: PartnerProgramSettings;
+  partnerAuditLogs: PartnerAuditEntry[];
 
   // Actions
   login: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
@@ -131,8 +183,24 @@ interface AuthContextType {
   adminGrantAccessDays: (tenantId: string, days: number, notes?: string) => void;
   adminAddFinancialEntry: (entry: Omit<AdminFinancialEntry, 'id' | 'createdAt'>) => void;
   adminMarkFinancialEntryPaid: (entryId: string) => void;
+  adminCancelFinancialEntry: (entryId: string, reason?: string) => void;
   adminDeleteFinancialEntry: (entryId: string) => void;
   updateAdminSettings: (updates: Partial<AdminSettings>) => void;
+
+  // Partner Program Actions
+  findPartnerByCode: (code: string) => PartnerRecord | null;
+  registerPartner: (
+    data: PartnerRegisterData,
+    options?: { autoLogin?: boolean }
+  ) => Promise<{ success: boolean; partner?: PartnerRecord; error?: string }>;
+  updatePartnerSelfData: (data: PartnerSelfUpdateData) => { success: boolean; error?: string };
+  adminUpdatePartnerStatus: (partnerId: string, status: PartnerStatus, reason?: string) => void;
+  adminUpdateStorePartner: (tenantId: string, partnerId: string | null, reason?: string) => { success: boolean; error?: string };
+  adminMarkPartnerPayoutPaid: (
+    partnerId: string,
+    options: { paidDate: string; notes?: string }
+  ) => { success: boolean; payout?: PartnerPayout; error?: string };
+  updatePartnerProgramSettings: (updates: Partial<PartnerProgramSettings>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -144,6 +212,21 @@ const ADMIN_PREVIEW_KEY = 'varejou_admin_preview_tenant_id';
 const PENDING_REGISTRATION_KEY = 'varejou_pending_registration';
 const DEMOS_PURGED_KEY = 'varejou_demos_purged_v2';
 const SANDRA_PLACEHOLDER_ID = 'tenant-sandra-danila-main';
+const PARTNERS_KEY = 'varejou_partners';
+const PARTNER_ACCOUNTS_KEY = 'varejou_partner_accounts';
+const PARTNER_COMMISSIONS_KEY = 'varejou_partner_commissions';
+const PARTNER_PAYOUTS_KEY = 'varejou_partner_payouts';
+const PARTNER_SETTINGS_KEY = 'varejou_partner_settings';
+const PARTNER_AUDIT_KEY = 'varejou_partner_audit';
+
+const DEFAULT_PARTNER_SETTINGS: PartnerProgramSettings = {
+  commissionPercent: 30,
+  minPayoutAmount: 50,
+  payoutDay: 10,
+  allowNewSignups: true,
+  termsText: DEFAULT_PARTNER_TERMS_TEXT,
+  updatedAt: new Date().toISOString(),
+};
 const ADMIN_PREVIEW_FALLBACK_TENANT: Tenant = {
   id: 'admin-preview-store',
   name: 'Loja Modelo (Visão Admin)',
@@ -200,6 +283,7 @@ const ROLE_NAMES: Record<RoleCode, string> = {
   stock: 'Estoquista',
   financial: 'Financeiro',
   client: 'Cliente',
+  partner: 'Parceiro',
 };
 
 function safeParseJSON<T>(raw: string | null, fallback: T): T {
@@ -353,6 +437,11 @@ function buildMergedGlobalStores(): ManagedStoreRecord[] {
       ownerEmail: email || existing?.ownerEmail || '',
       ownerPhone: existing?.ownerPhone || tenant.phone || acc?.profile?.phone || '',
       ownerBirthDate: existing?.ownerBirthDate || acc?.profile?.birthDate || undefined,
+      ownerCpf: existing?.ownerCpf || tenant.ownerCpf || acc?.profile?.cpf || undefined,
+      city: existing?.city || tenant.city || undefined,
+      partnerId: existing?.partnerId !== undefined ? existing.partnerId : (tenant.partnerId ?? null),
+      partnerCode: existing?.partnerCode || tenant.partnerCode || undefined,
+      partnerName: existing?.partnerName || tenant.partnerName || undefined,
       planName: existing?.planName || (isExempt ? 'Acesso Livre (Isento)' : DEFAULT_PLAN_NAME),
       monthlyFee: existing?.monthlyFee !== undefined ? existing.monthlyFee : isExempt ? 0 : DEFAULT_MONTHLY_FEE,
       dueDate: existing?.dueDate,
@@ -413,6 +502,11 @@ function buildMergedGlobalStores(): ManagedStoreRecord[] {
           ownerEmail,
           ownerPhone: existing?.ownerPhone || t.phone || matchedAcc?.profile?.phone || '',
           ownerBirthDate: existing?.ownerBirthDate || matchedAcc?.profile?.birthDate || undefined,
+          ownerCpf: existing?.ownerCpf || t.ownerCpf || matchedAcc?.profile?.cpf || undefined,
+          city: existing?.city || t.city || undefined,
+          partnerId: existing?.partnerId !== undefined ? existing.partnerId : (t.partnerId ?? null),
+          partnerCode: existing?.partnerCode || t.partnerCode || undefined,
+          partnerName: existing?.partnerName || t.partnerName || undefined,
           planName: existing?.planName || (isExempt ? 'Acesso Livre (Isento)' : DEFAULT_PLAN_NAME),
           monthlyFee: existing?.monthlyFee !== undefined ? existing.monthlyFee : isExempt ? 0 : DEFAULT_MONTHLY_FEE,
           dueDate: existing?.dueDate,
@@ -474,6 +568,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const saved = safeParseJSON<Partial<AdminSettings> | null>(localStorage.getItem(ADMIN_SETTINGS_KEY), null);
     return { ...DEFAULT_ADMIN_SETTINGS, ...(saved || {}) };
   });
+
+  const [partners, setPartners] = useState<PartnerRecord[]>(() =>
+    safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), [])
+  );
+  const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommission[]>(() =>
+    safeParseJSON<PartnerCommission[]>(localStorage.getItem(PARTNER_COMMISSIONS_KEY), [])
+  );
+  const [partnerPayouts, setPartnerPayouts] = useState<PartnerPayout[]>(() =>
+    safeParseJSON<PartnerPayout[]>(localStorage.getItem(PARTNER_PAYOUTS_KEY), [])
+  );
+  const [partnerProgramSettings, setPartnerProgramSettings] = useState<PartnerProgramSettings>(() => {
+    const saved = safeParseJSON<Partial<PartnerProgramSettings> | null>(
+      localStorage.getItem(PARTNER_SETTINGS_KEY),
+      null
+    );
+    return { ...DEFAULT_PARTNER_SETTINGS, ...(saved || {}) };
+  });
+  const [partnerAuditLogs, setPartnerAuditLogs] = useState<PartnerAuditEntry[]>(() =>
+    safeParseJSON<PartnerAuditEntry[]>(localStorage.getItem(PARTNER_AUDIT_KEY), [])
+  );
 
   const [currentUser, setCurrentUser] = useState<Profile | null>(() => {
     const saved = safeParseJSON<Profile | null>(localStorage.getItem('raon_user'), null);
@@ -565,6 +679,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ownerEmail: email,
         ownerPhone: ownerInfo.ownerPhone || tenant.phone || existing?.ownerPhone || '',
         ownerBirthDate: existing?.ownerBirthDate,
+        ownerCpf: tenant.ownerCpf || existing?.ownerCpf,
+        city: tenant.city || existing?.city,
+        partnerId: tenant.partnerId !== undefined ? tenant.partnerId : (existing?.partnerId ?? null),
+        partnerCode: tenant.partnerCode || existing?.partnerCode,
+        partnerName: tenant.partnerName || existing?.partnerName,
         planName: existing?.planName || (isExempt ? 'Acesso Livre (Isento)' : DEFAULT_PLAN_NAME),
         monthlyFee: existing?.monthlyFee !== undefined ? existing.monthlyFee : isExempt ? 0 : DEFAULT_MONTHLY_FEE,
         dueDate: existing?.dueDate,
@@ -594,6 +713,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshManagedStores = useCallback(() => {
     const merged = buildMergedGlobalStores();
     setManagedStores(merged);
+
+    setPartners(safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []));
+    setPartnerCommissions(safeParseJSON<PartnerCommission[]>(localStorage.getItem(PARTNER_COMMISSIONS_KEY), []));
+    setPartnerPayouts(safeParseJSON<PartnerPayout[]>(localStorage.getItem(PARTNER_PAYOUTS_KEY), []));
+    setPartnerAuditLogs(safeParseJSON<PartnerAuditEntry[]>(localStorage.getItem(PARTNER_AUDIT_KEY), []));
 
     if (currentUser?.isPlatformAdmin) {
       setAdminFinancialEntries(safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []));
@@ -736,7 +860,160 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     : null;
 
   const isPlatformAdmin = Boolean(currentUser?.isPlatformAdmin);
+  const isPartner = Boolean(currentUser?.accountRole === 'partner' && !isPlatformAdmin);
+  const currentPartner = isPartner
+    ? partners.find(p => p.id === currentUser?.partnerId || p.userId === currentUser?.id) || null
+    : null;
   const isAdminPreviewingClient = Boolean(isPlatformAdmin && adminPreviewTenantId);
+
+  const appendPartnerAudit = useCallback(
+    (entry: Omit<PartnerAuditEntry, 'id' | 'createdAt' | 'actorName' | 'actorEmail'> & { actorName?: string; actorEmail?: string }) => {
+      const full: PartnerAuditEntry = {
+        id: `paud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        actorName: entry.actorName || currentUser?.fullName || 'Sistema',
+        actorEmail: entry.actorEmail || currentUser?.email,
+        action: entry.action,
+        targetType: entry.targetType,
+        targetId: entry.targetId,
+        targetLabel: entry.targetLabel,
+        details: entry.details,
+        createdAt: new Date().toISOString(),
+      };
+      const existing = safeParseJSON<PartnerAuditEntry[]>(localStorage.getItem(PARTNER_AUDIT_KEY), []);
+      const next = [full, ...existing];
+      localStorage.setItem(PARTNER_AUDIT_KEY, JSON.stringify(next));
+      setPartnerAuditLogs(next);
+    },
+    [currentUser]
+  );
+
+  const maybeGenerateCommissionForPayment = useCallback(
+    (params: {
+      tenantId?: string;
+      storeName: string;
+      baseAmount: number;
+      method: AdminFinancialMethod;
+      isExempt?: boolean;
+      paymentRefId?: string;
+      referenceDate?: string;
+      notes?: string;
+    }) => {
+      if (!params.tenantId) return;
+      if (params.isExempt || params.method === 'isento') return;
+      const amountNum = Number(params.baseAmount) || 0;
+      if (amountNum <= 0) return;
+
+      const allStores = buildMergedGlobalStores();
+      const store = allStores.find(s => s.tenant.id === params.tenantId);
+      if (!store || !store.partnerId || store.isPaymentExempt) return;
+
+      const allPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const partner = allPartners.find(p => p.id === store.partnerId);
+      if (!partner) return;
+
+      const existingComms = safeParseJSON<PartnerCommission[]>(localStorage.getItem(PARTNER_COMMISSIONS_KEY), []);
+      if (
+        params.paymentRefId &&
+        existingComms.some(c => c.type === 'commission' && c.paymentRefId === params.paymentRefId)
+      ) {
+        return;
+      }
+
+      const savedSettings = safeParseJSON<Partial<PartnerProgramSettings> | null>(
+        localStorage.getItem(PARTNER_SETTINGS_KEY),
+        null
+      );
+      const percent = Number(savedSettings?.commissionPercent ?? partnerProgramSettings.commissionPercent ?? 30);
+      if (!Number.isFinite(percent) || percent <= 0) return;
+
+      const commissionAmount = roundMoney((amountNum * percent) / 100);
+      if (commissionAmount <= 0) return;
+
+      const refDate = params.referenceDate || getTodayYMD();
+      const refMonth = refDate.slice(0, 7);
+
+      const newComm: PartnerCommission = {
+        id: `pcom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        partnerId: partner.id,
+        partnerCode: partner.referralCode,
+        partnerName: partner.fullName,
+        tenantId: store.tenant.id,
+        storeName: params.storeName || store.tenant.name,
+        paymentRefId: params.paymentRefId,
+        referenceMonth: refMonth,
+        referenceDate: refDate,
+        type: 'commission',
+        baseAmount: amountNum,
+        percent,
+        amount: commissionAmount,
+        status: 'available',
+        notes: params.notes || `Comissão (${percent}%) sobre mensalidade paga`,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextComms = [newComm, ...existingComms];
+      localStorage.setItem(PARTNER_COMMISSIONS_KEY, JSON.stringify(nextComms));
+      setPartnerCommissions(nextComms);
+
+      appendPartnerAudit({
+        action: 'commission_generated',
+        targetType: 'commission',
+        targetId: newComm.id,
+        targetLabel: `${partner.referralCode} • ${newComm.storeName}`,
+        details: `Comissão de R$ ${commissionAmount.toFixed(2).replace('.', ',')} (${percent}% sobre R$ ${amountNum.toFixed(2).replace('.', ',')}) referente a ${refMonth}.`,
+      });
+    },
+    [appendPartnerAudit, partnerProgramSettings.commissionPercent]
+  );
+
+  const maybeReverseCommissionForPayment = useCallback(
+    (paymentRefId: string, reason?: string) => {
+      if (!paymentRefId) return;
+      const existingComms = safeParseJSON<PartnerCommission[]>(localStorage.getItem(PARTNER_COMMISSIONS_KEY), []);
+      const orig = existingComms.find(c => c.type === 'commission' && c.paymentRefId === paymentRefId);
+      if (!orig) return;
+      const alreadyReversed = existingComms.some(c => c.type === 'reversal' && c.paymentRefId === paymentRefId);
+      if (alreadyReversed) return;
+
+      const wasPaid = orig.status === 'paid';
+      const reversalEntry: PartnerCommission = {
+        id: `prev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        partnerId: orig.partnerId,
+        partnerCode: orig.partnerCode,
+        partnerName: orig.partnerName,
+        tenantId: orig.tenantId,
+        storeName: orig.storeName,
+        paymentRefId,
+        referenceMonth: getTodayYMD().slice(0, 7),
+        referenceDate: getTodayYMD(),
+        type: 'reversal',
+        baseAmount: orig.baseAmount,
+        percent: orig.percent,
+        amount: -Math.abs(orig.amount),
+        status: wasPaid ? 'available' : 'reversed',
+        notes: reason || `Estorno de comissão referente ao pagamento cancelado (${orig.referenceMonth})`,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextComms = [
+        reversalEntry,
+        ...existingComms.map(c =>
+          c.id === orig.id && !wasPaid ? { ...c, status: 'reversed' as const } : c
+        ),
+      ];
+      localStorage.setItem(PARTNER_COMMISSIONS_KEY, JSON.stringify(nextComms));
+      setPartnerCommissions(nextComms);
+
+      appendPartnerAudit({
+        action: 'commission_reversed',
+        targetType: 'commission',
+        targetId: reversalEntry.id,
+        targetLabel: `${orig.partnerCode} • ${orig.storeName}`,
+        details: `Estorno de R$ ${Math.abs(orig.amount).toFixed(2).replace('.', ',')} (${wasPaid ? 'deduzido do próximo pagamento' : 'removido do saldo disponível'}). Motivo: ${reason || 'Pagamento cancelado/estornado'}.`,
+      });
+    },
+    [appendPartnerAudit]
+  );
 
   const effectiveUserTenants: Tenant[] = isAdminPreviewingClient
     ? managedStores.length > 0
@@ -871,8 +1148,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // 4. Registra pagamento real no Financeiro do Super Admin
       if (!EXEMPT_FREE_EMAILS.includes(emailLower)) {
+        const finId = `fin-${Date.now()}`;
         const ledgerEntry: AdminFinancialEntry = {
-          id: `fin-${Date.now()}`,
+          id: finId,
           tenantId: confirmedTenant.id,
           storeName: confirmedTenant.name,
           ownerName: confirmedUser.fullName,
@@ -892,6 +1170,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const nextLedger = [ledgerEntry, ...existingLedger];
         localStorage.setItem(ADMIN_FINANCE_KEY, JSON.stringify(nextLedger));
         setAdminFinancialEntries(nextLedger);
+
+        // 4b. Gera comissão de parceiro automaticamente se loja estiver vinculada
+        maybeGenerateCommissionForPayment({
+          tenantId: confirmedTenant.id,
+          storeName: confirmedTenant.name,
+          baseAmount: paidAmount,
+          method: method === 'pix' ? 'pix' : 'cartao',
+          isExempt: false,
+          paymentRefId: finId,
+          referenceDate: getTodayYMD(),
+          notes: `Comissão sobre assinatura (${planLabel})`,
+        });
       }
 
       const updatedTenants = userTenants.some(t => t.id === confirmedTenant.id)
@@ -942,6 +1232,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (
         e.key === GLOBAL_STORES_KEY ||
         e.key === ADMIN_FINANCE_KEY ||
+        e.key === PARTNERS_KEY ||
+        e.key === PARTNER_COMMISSIONS_KEY ||
+        e.key === PARTNER_PAYOUTS_KEY ||
+        e.key === PARTNER_AUDIT_KEY ||
         e.key === 'varejou_registered_accounts' ||
         (e.key && e.key.startsWith('varejou_user_tenants_'))
       ) {
@@ -1144,6 +1438,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: true };
       }
 
+      // 3.5. Check Partner accounts
+      const partnerAccounts = safeParseJSON<Array<{ email: string; password: string; partnerId: string; userId: string }>>(
+        localStorage.getItem(PARTNER_ACCOUNTS_KEY),
+        []
+      );
+      const matchedPartnerAcc = partnerAccounts.find(acc => (acc?.email || '').toLowerCase() === cleanEmail);
+      if (matchedPartnerAcc) {
+        if (matchedPartnerAcc.password && cleanPassword !== matchedPartnerAcc.password) {
+          return { success: false, error: 'Senha incorreta.' };
+        }
+        const allPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+        const partnerRec = allPartners.find(p => p.id === matchedPartnerAcc.partnerId);
+        if (!partnerRec) {
+          return { success: false, error: 'Cadastro de parceiro não encontrado.' };
+        }
+        if (partnerRec.status === 'terminated') {
+          return {
+            success: false,
+            error: 'Esta conta de parceiro foi encerrada pela administração. Entre em contato com o suporte.',
+          };
+        }
+        const partnerProfile: Profile = {
+          id: partnerRec.userId,
+          email: partnerRec.email,
+          fullName: partnerRec.fullName,
+          phone: partnerRec.whatsapp,
+          cpf: partnerRec.cpf,
+          isPlatformAdmin: false,
+          accountRole: 'partner',
+          partnerId: partnerRec.id,
+          paymentStatus: 'confirmed',
+          createdAt: partnerRec.createdAt,
+          updatedAt: partnerRec.updatedAt,
+        };
+        setPartners(allPartners);
+        setCurrentUser(partnerProfile);
+        setUserTenants([]);
+        setCurrentTenantId('');
+        localStorage.setItem('raon_user', JSON.stringify(partnerProfile));
+        localStorage.setItem('raon_tenants', JSON.stringify([]));
+        localStorage.setItem('raon_current_tenant_id', '');
+        return { success: true };
+      }
+
       // 4. Supabase Live Auth (if active)
       if (isSupabaseConfigured && supabase) {
         try {
@@ -1203,6 +1541,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let storeName = '';
     let storeWhatsApp = '';
     let birthDate: string | undefined = undefined;
+    let ownerCpf: string | undefined = undefined;
+    let city: string | undefined = undefined;
+    let referralCode: string | undefined = undefined;
     let storeColor = '#345CF3';
     const fallbackPlan = loadSelectedPlan();
     let planId: VarejouPlanId = fallbackPlan.planId;
@@ -1215,6 +1556,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       storeName = dataOrFullName.storeName.trim();
       storeWhatsApp = dataOrFullName.storeWhatsApp.trim();
       birthDate = dataOrFullName.birthDate?.trim() || undefined;
+      ownerCpf = dataOrFullName.ownerCpf ? onlyDigits(dataOrFullName.ownerCpf) || undefined : undefined;
+      city = dataOrFullName.city?.trim() || undefined;
+      referralCode = dataOrFullName.referralCode?.trim().toUpperCase() || undefined;
       storeColor = dataOrFullName.storeColor || '#345CF3';
       if (dataOrFullName.planId) planId = dataOrFullName.planId;
       if (dataOrFullName.billingCycle) billingCycle = dataOrFullName.billingCycle;
@@ -1223,11 +1567,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email = (emailParam || '').trim().toLowerCase();
       password = passwordParam ? passwordParam.trim() : '12345678';
       storeName = `Loja ${fullName}`;
-      storeWhatsApp = '(75) 98864-4742';
+      storeWhatsApp = '(75) 99999-9999';
     }
 
     const planPrice = getPlanPrice(planId, billingCycle);
-    const planDisplayName = getPlanDisplayName(planId, billingCycle);
 
     // Validation: só bloqueia e-mails já cadastrados com pagamento confirmado (ou admin/isentos)
     const existingAccounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
@@ -1244,6 +1587,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: 'Este e-mail já está cadastrado. Faça login ou utilize outro.' };
     }
 
+    // Resolve & validate partner referral with anti-fraud checks
+    let linkedPartner: PartnerRecord | null = null;
+    if (referralCode) {
+      const allPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const candidate = allPartners.find(
+        p => p.referralCode.trim().toUpperCase() === referralCode && p.status === 'active'
+      );
+      if (candidate) {
+        const sameEmail = candidate.email.trim().toLowerCase() === email;
+        const candidateCpfDigits = onlyDigits(candidate.cpf);
+        const sameCpf = Boolean(ownerCpf && candidateCpfDigits && ownerCpf === candidateCpfDigits);
+        if (sameEmail || sameCpf) {
+          setIsLoading(false);
+          return {
+            success: false,
+            error:
+              'Por política anti-fraude, não é permitido usar o código de indicação de um parceiro com o mesmo CPF ou e-mail do responsável pela loja.',
+          };
+        }
+        linkedPartner = candidate;
+      }
+    }
+
     const isPaymentExempt = isSandraClient;
     const newUserId = isSandraClient ? 'user-sandra-danila' : `user-${Date.now()}`;
     const newTenantId = `tenant-${Date.now()}`;
@@ -1255,6 +1621,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email,
       fullName,
       phone: storeWhatsApp,
+      cpf: ownerCpf,
       birthDate,
       avatarUrl: null,
       isPlatformAdmin: false,
@@ -1278,6 +1645,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email,
       ownerName: fullName,
       ownerEmail: email,
+      ownerCpf,
+      city,
+      partnerId: linkedPartner?.id ?? null,
+      partnerCode: linkedPartner?.referralCode,
+      partnerName: linkedPartner?.fullName,
       status: isPaymentExempt ? 'active' : 'pending_payment',
       paymentStatus: isPaymentExempt ? 'confirmed' : 'pending',
       accentColor: storeColor,
@@ -1781,6 +2153,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatedAt: nowIso,
       };
 
+      const linkedPartner = data.partnerId
+        ? safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []).find(p => p.id === data.partnerId) || null
+        : null;
+
       const newTenant: Tenant = {
         id: newTenantId,
         name: storeName,
@@ -1795,6 +2171,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: ownerEmail,
         ownerName,
         ownerEmail,
+        ownerCpf: data.ownerCpf ? onlyDigits(data.ownerCpf) || undefined : undefined,
+        city: data.city?.trim() || undefined,
+        partnerId: linkedPartner?.id ?? null,
+        partnerCode: linkedPartner?.referralCode,
+        partnerName: linkedPartner?.fullName,
         status: paymentStatus === 'confirmed' ? 'active' : 'pending_payment',
         paymentStatus,
         isBlocked: false,
@@ -1808,7 +2189,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ownerName,
         ownerEmail,
         ownerPhone,
+        ownerCpf: data.ownerCpf ? onlyDigits(data.ownerCpf) || undefined : undefined,
         ownerBirthDate: data.ownerBirthDate || undefined,
+        city: data.city?.trim() || undefined,
+        partnerId: linkedPartner?.id ?? null,
+        partnerCode: linkedPartner?.referralCode,
+        partnerName: linkedPartner?.fullName,
         planName: isExempt ? 'Acesso Livre (Isento)' : DEFAULT_PLAN_NAME,
         monthlyFee,
         dueDate,
@@ -1844,8 +2230,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setManagedStores(nextGlobal);
 
       if (data.recordInitialPayment && !isExempt && monthlyFee > 0) {
+        const finId = `fin-${Date.now()}`;
         const entry: AdminFinancialEntry = {
-          id: `fin-${Date.now()}`,
+          id: finId,
           tenantId: newTenantId,
           storeName,
           ownerName,
@@ -1861,11 +2248,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
         persistFinancialLedger([entry, ...currentLedger]);
+
+        maybeGenerateCommissionForPayment({
+          tenantId: newTenantId,
+          storeName,
+          baseAmount: monthlyFee,
+          method: data.initialPaymentMethod || 'pix',
+          isExempt: false,
+          paymentRefId: finId,
+          referenceDate: getTodayYMD(),
+          notes: 'Comissão sobre pagamento inicial',
+        });
       }
 
       return { success: true, tenantId: newTenantId };
     },
-    [adminSettings.defaultMonthlyFee, persistFinancialLedger]
+    [adminSettings.defaultMonthlyFee, maybeGenerateCommissionForPayment, persistFinancialLedger]
   );
 
   const adminUpdateClient = useCallback(
@@ -2111,14 +2509,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Log renewal payment into financial ledger
+      const finId = `fin-${Date.now()}`;
+      const paidAmount = Math.max(0, Number(options.amount) || 0);
       const entry: AdminFinancialEntry = {
-        id: `fin-${Date.now()}`,
+        id: finId,
         tenantId,
         storeName: target.tenant.name,
         ownerName: target.ownerName,
         ownerEmail: target.ownerEmail,
         type: 'renewal',
-        amount: Math.max(0, Number(options.amount) || 0),
+        amount: paidAmount,
         method: options.method,
         status: 'paid',
         referenceDate: getTodayYMD(),
@@ -2128,8 +2528,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
       persistFinancialLedger([entry, ...currentLedger]);
+
+      // Auto-generate partner commission if store is linked and payment > 0
+      maybeGenerateCommissionForPayment({
+        tenantId,
+        storeName: target.tenant.name,
+        baseAmount: paidAmount,
+        method: options.method,
+        isExempt: target.isPaymentExempt,
+        paymentRefId: finId,
+        referenceDate: getTodayYMD(),
+        notes: `Comissão sobre renovação (${options.days} dias)`,
+      });
     },
-    [persistFinancialLedger]
+    [maybeGenerateCommissionForPayment, persistFinancialLedger]
   );
 
   const adminGrantAccessDays = useCallback(
@@ -2236,27 +2648,80 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
       persistFinancialLedger([full, ...currentLedger]);
+
+      if (full.status === 'paid' && full.tenantId && full.amount > 0 && full.method !== 'isento') {
+        maybeGenerateCommissionForPayment({
+          tenantId: full.tenantId,
+          storeName: full.storeName,
+          baseAmount: full.amount,
+          method: full.method,
+          paymentRefId: full.id,
+          referenceDate: full.referenceDate,
+          notes: full.notes ? `Comissão sobre lançamento: ${full.notes}` : undefined,
+        });
+      }
     },
-    [persistFinancialLedger]
+    [maybeGenerateCommissionForPayment, persistFinancialLedger]
   );
 
   const adminMarkFinancialEntryPaid = useCallback(
     (entryId: string) => {
       const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
+      const target = currentLedger.find(e => e.id === entryId);
+      const today = getTodayYMD();
       const nextLedger = currentLedger.map(e =>
-        e.id === entryId ? { ...e, status: 'paid' as const, referenceDate: getTodayYMD() } : e
+        e.id === entryId ? { ...e, status: 'paid' as const, referenceDate: today } : e
       );
       persistFinancialLedger(nextLedger);
+
+      if (target && target.status !== 'paid' && target.tenantId && target.amount > 0 && target.method !== 'isento') {
+        maybeGenerateCommissionForPayment({
+          tenantId: target.tenantId,
+          storeName: target.storeName,
+          baseAmount: target.amount,
+          method: target.method,
+          paymentRefId: target.id,
+          referenceDate: today,
+          notes: target.notes ? `Comissão sobre recebimento: ${target.notes}` : undefined,
+        });
+      }
     },
-    [persistFinancialLedger]
+    [maybeGenerateCommissionForPayment, persistFinancialLedger]
+  );
+
+  const adminCancelFinancialEntry = useCallback(
+    (entryId: string, reason?: string) => {
+      const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
+      const target = currentLedger.find(e => e.id === entryId);
+      if (!target) return;
+      const nextLedger = currentLedger.map(e =>
+        e.id === entryId
+          ? {
+              ...e,
+              status: 'canceled' as const,
+              notes: reason ? `${e.notes ? e.notes + ' • ' : ''}Estornado: ${reason}` : e.notes,
+            }
+          : e
+      );
+      persistFinancialLedger(nextLedger);
+
+      if (target.status === 'paid') {
+        maybeReverseCommissionForPayment(entryId, reason);
+      }
+    },
+    [maybeReverseCommissionForPayment, persistFinancialLedger]
   );
 
   const adminDeleteFinancialEntry = useCallback(
     (entryId: string) => {
       const currentLedger = safeParseJSON<AdminFinancialEntry[]>(localStorage.getItem(ADMIN_FINANCE_KEY), []);
+      const target = currentLedger.find(e => e.id === entryId);
+      if (target && target.status === 'paid') {
+        maybeReverseCommissionForPayment(entryId, 'Lançamento financeiro excluído');
+      }
       persistFinancialLedger(currentLedger.filter(e => e.id !== entryId));
     },
-    [persistFinancialLedger]
+    [maybeReverseCommissionForPayment, persistFinancialLedger]
   );
 
   const updateAdminSettings = useCallback((updates: Partial<AdminSettings>) => {
@@ -2266,6 +2731,450 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return next;
     });
   }, []);
+
+  // ============================================================================
+  // PROGRAMA DE PARCEIROS E COMISSÕES
+  // ============================================================================
+
+  const findPartnerByCode = useCallback((code: string): PartnerRecord | null => {
+    const clean = (code || '').trim().toUpperCase();
+    if (!clean) return null;
+    const all = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), partners);
+    return all.find(p => p.referralCode.trim().toUpperCase() === clean) || null;
+  }, [partners]);
+
+  const registerPartner = useCallback(
+    async (
+      data: PartnerRegisterData,
+      options?: { autoLogin?: boolean }
+    ): Promise<{ success: boolean; partner?: PartnerRecord; error?: string }> => {
+      const autoLogin = options?.autoLogin !== false;
+      const savedSettings = safeParseJSON<Partial<PartnerProgramSettings> | null>(
+        localStorage.getItem(PARTNER_SETTINGS_KEY),
+        null
+      );
+      const allowSignups = savedSettings?.allowNewSignups ?? partnerProgramSettings.allowNewSignups;
+      if (autoLogin && !allowSignups) {
+        return {
+          success: false,
+          error: 'Novos cadastros de parceiros estão temporariamente pausados pela administração.',
+        };
+      }
+
+      const fullName = data.fullName.trim();
+      const email = data.email.trim().toLowerCase();
+      const cpfDigits = onlyDigits(data.cpf);
+      const whatsapp = data.whatsapp.trim();
+      const cityState = data.cityState.trim();
+      const pixKeyValue = data.pixKeyValue.trim();
+      const pixHolderName = data.pixHolderName.trim();
+      const password = data.password.trim();
+
+      if (!fullName) return { success: false, error: 'Informe seu nome completo.' };
+      if (!isValidCPF(cpfDigits)) return { success: false, error: 'Informe um CPF válido.' };
+      if (onlyDigits(whatsapp).length < 10) return { success: false, error: 'Informe um WhatsApp válido com DDD.' };
+      if (!email || !email.includes('@')) return { success: false, error: 'Informe um e-mail válido.' };
+      if (!cityState) return { success: false, error: 'Informe sua cidade e UF.' };
+      if (!pixKeyValue) return { success: false, error: 'Informe sua chave Pix.' };
+      if (!pixHolderName) return { success: false, error: 'Informe o nome do titular da conta Pix.' };
+      if (password.length < 6) return { success: false, error: 'A senha precisa ter pelo menos 6 caracteres.' };
+      if (!data.acceptedTerms) return { success: false, error: 'Aceite os termos do Programa de Parceiros para continuar.' };
+      if (email === 'agenciaraon@gmail.com') return { success: false, error: 'Este e-mail é reservado à administração.' };
+
+      const existingPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      if (existingPartners.some(p => p.email.toLowerCase() === email)) {
+        return { success: false, error: 'Já existe um parceiro cadastrado com este e-mail.' };
+      }
+      if (existingPartners.some(p => onlyDigits(p.cpf) === cpfDigits)) {
+        return { success: false, error: 'Já existe um parceiro cadastrado com este CPF.' };
+      }
+
+      const storeAccounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
+      if (storeAccounts.some(a => (a?.email || '').toLowerCase() === email)) {
+        return {
+          success: false,
+          error: 'Este e-mail já está vinculado a uma loja. Use outro e-mail para o cadastro de parceiro.',
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const referralCode = generateUniquePartnerCode(
+        fullName,
+        existingPartners.map(p => p.referralCode)
+      );
+      const partnerId = `ptr-${Date.now()}`;
+      const userId = `uptr-${Date.now()}`;
+
+      const newPartner: PartnerRecord = {
+        id: partnerId,
+        userId,
+        fullName,
+        cpf: cpfDigits,
+        whatsapp,
+        email,
+        cityState,
+        pixKeyType: data.pixKeyType,
+        pixKeyValue,
+        pixHolderName,
+        referralCode,
+        status: 'active',
+        termsAcceptedAt: nowIso,
+        notes: data.notes?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextPartners = [newPartner, ...existingPartners];
+      localStorage.setItem(PARTNERS_KEY, JSON.stringify(nextPartners));
+      setPartners(nextPartners);
+
+      const partnerAccounts = safeParseJSON<Array<{ email: string; password: string; partnerId: string; userId: string }>>(
+        localStorage.getItem(PARTNER_ACCOUNTS_KEY),
+        []
+      );
+      const nextPartnerAccounts = [
+        ...partnerAccounts.filter(a => (a?.email || '').toLowerCase() !== email),
+        { email, password, partnerId, userId },
+      ];
+      localStorage.setItem(PARTNER_ACCOUNTS_KEY, JSON.stringify(nextPartnerAccounts));
+
+      appendPartnerAudit({
+        action: 'partner_created',
+        actorName: autoLogin ? fullName : currentUser?.fullName || 'Super Admin',
+        actorEmail: autoLogin ? email : currentUser?.email,
+        targetType: 'partner',
+        targetId: partnerId,
+        targetLabel: `${fullName} (${referralCode})`,
+        details: autoLogin
+          ? `Autocadastro de parceiro concluído. Código gerado: ${referralCode}.`
+          : `Parceiro cadastrado pelo Super Admin. Código gerado: ${referralCode}.`,
+      });
+
+      if (autoLogin) {
+        const partnerProfile: Profile = {
+          id: userId,
+          email,
+          fullName,
+          phone: whatsapp,
+          cpf: cpfDigits,
+          isPlatformAdmin: false,
+          accountRole: 'partner',
+          partnerId,
+          paymentStatus: 'confirmed',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setCurrentUser(partnerProfile);
+        setUserTenants([]);
+        setCurrentTenantId('');
+        localStorage.setItem('raon_user', JSON.stringify(partnerProfile));
+        localStorage.setItem('raon_tenants', JSON.stringify([]));
+        localStorage.setItem('raon_current_tenant_id', '');
+      }
+
+      return { success: true, partner: newPartner };
+    },
+    [appendPartnerAudit, currentUser, partnerProgramSettings.allowNewSignups]
+  );
+
+  const updatePartnerSelfData = useCallback(
+    (data: PartnerSelfUpdateData): { success: boolean; error?: string } => {
+      if (!currentUser || currentUser.accountRole !== 'partner' || !currentUser.partnerId) {
+        return { success: false, error: 'Sessão de parceiro inválida.' };
+      }
+      const partnerAccounts = safeParseJSON<Array<{ email: string; password: string; partnerId: string; userId: string }>>(
+        localStorage.getItem(PARTNER_ACCOUNTS_KEY),
+        []
+      );
+      const acc = partnerAccounts.find(a => a.partnerId === currentUser.partnerId);
+      if (!acc || acc.password !== data.confirmPassword.trim()) {
+        return { success: false, error: 'Senha atual incorreta. Confirme sua senha para salvar as alterações.' };
+      }
+      if (onlyDigits(data.whatsapp).length < 10) {
+        return { success: false, error: 'Informe um WhatsApp válido com DDD.' };
+      }
+      if (!data.pixKeyValue.trim()) {
+        return { success: false, error: 'Informe a chave Pix.' };
+      }
+      if (!data.pixHolderName.trim()) {
+        return { success: false, error: 'Informe o nome do titular da conta Pix.' };
+      }
+
+      const existing = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const target = existing.find(p => p.id === currentUser.partnerId);
+      if (!target) return { success: false, error: 'Parceiro não encontrado.' };
+
+      const nowIso = new Date().toISOString();
+      const nextPartners = existing.map(p =>
+        p.id === target.id
+          ? {
+              ...p,
+              whatsapp: data.whatsapp.trim(),
+              pixKeyType: data.pixKeyType,
+              pixKeyValue: data.pixKeyValue.trim(),
+              pixHolderName: data.pixHolderName.trim(),
+              updatedAt: nowIso,
+            }
+          : p
+      );
+      localStorage.setItem(PARTNERS_KEY, JSON.stringify(nextPartners));
+      setPartners(nextPartners);
+
+      setCurrentUser(prev =>
+        prev ? { ...prev, phone: data.whatsapp.trim(), updatedAt: nowIso } : prev
+      );
+
+      appendPartnerAudit({
+        action: 'partner_pix_updated',
+        targetType: 'partner',
+        targetId: target.id,
+        targetLabel: `${target.fullName} (${target.referralCode})`,
+        details: `Parceiro atualizou WhatsApp e/ou chave Pix (${data.pixKeyType.toUpperCase()}).`,
+      });
+
+      return { success: true };
+    },
+    [appendPartnerAudit, currentUser]
+  );
+
+  const adminUpdatePartnerStatus = useCallback(
+    (partnerId: string, status: PartnerStatus, reason?: string) => {
+      const existing = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const target = existing.find(p => p.id === partnerId);
+      if (!target) return;
+      const oldStatus = target.status;
+      const nowIso = new Date().toISOString();
+
+      const nextPartners = existing.map(p =>
+        p.id === partnerId
+          ? { ...p, status, notes: reason ? `${p.notes ? p.notes + '\n' : ''}${reason}` : p.notes, updatedAt: nowIso }
+          : p
+      );
+      localStorage.setItem(PARTNERS_KEY, JSON.stringify(nextPartners));
+      setPartners(nextPartners);
+
+      appendPartnerAudit({
+        action: 'partner_status_changed',
+        targetType: 'partner',
+        targetId: partnerId,
+        targetLabel: `${target.fullName} (${target.referralCode})`,
+        details: `Status alterado de "${oldStatus}" para "${status}".${reason ? ` Motivo: ${reason}` : ''}`,
+      });
+    },
+    [appendPartnerAudit]
+  );
+
+  const adminUpdateStorePartner = useCallback(
+    (tenantId: string, partnerId: string | null, reason?: string): { success: boolean; error?: string } => {
+      const currentList = buildMergedGlobalStores();
+      const target = currentList.find(m => m.tenant.id === tenantId);
+      if (!target) return { success: false, error: 'Loja não encontrada.' };
+
+      const allPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const newPartner = partnerId ? allPartners.find(p => p.id === partnerId) || null : null;
+      if (partnerId && !newPartner) {
+        return { success: false, error: 'Parceiro selecionado não encontrado.' };
+      }
+
+      if (newPartner) {
+        const sameEmail = newPartner.email.toLowerCase() === target.ownerEmail.toLowerCase();
+        const sameCpf = Boolean(target.ownerCpf && onlyDigits(newPartner.cpf) === onlyDigits(target.ownerCpf));
+        if (sameEmail || sameCpf) {
+          return {
+            success: false,
+            error: 'Anti-fraude: não é possível vincular um parceiro com o mesmo CPF ou e-mail do responsável pela loja.',
+          };
+        }
+      }
+
+      const oldLabel = target.partnerCode ? `${target.partnerName} (${target.partnerCode})` : 'Nenhum';
+      const newLabel = newPartner ? `${newPartner.fullName} (${newPartner.referralCode})` : 'Nenhum';
+
+      const updatedGlobal = currentList.map(rec =>
+        rec.tenant.id === tenantId
+          ? {
+              ...rec,
+              partnerId: newPartner?.id ?? null,
+              partnerCode: newPartner?.referralCode,
+              partnerName: newPartner?.fullName,
+              tenant: {
+                ...rec.tenant,
+                partnerId: newPartner?.id ?? null,
+                partnerCode: newPartner?.referralCode,
+                partnerName: newPartner?.fullName,
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : rec
+      );
+      localStorage.setItem(GLOBAL_STORES_KEY, JSON.stringify(updatedGlobal));
+      setManagedStores(updatedGlobal);
+
+      // Sync owner account & tenant list
+      const accounts = safeParseJSON<any[]>(localStorage.getItem('varejou_registered_accounts'), []);
+      if (accounts.length > 0) {
+        localStorage.setItem(
+          'varejou_registered_accounts',
+          JSON.stringify(
+            accounts.map(acc =>
+              acc?.tenant?.id === tenantId
+                ? {
+                    ...acc,
+                    tenant: {
+                      ...acc.tenant,
+                      partnerId: newPartner?.id ?? null,
+                      partnerCode: newPartner?.referralCode,
+                      partnerName: newPartner?.fullName,
+                    },
+                  }
+                : acc
+            )
+          )
+        );
+      }
+
+      if (target.ownerEmail) {
+        const ownerKey = `varejou_user_tenants_${target.ownerEmail.toLowerCase()}`;
+        const ownerStores = safeParseJSON<Tenant[]>(localStorage.getItem(ownerKey), []);
+        if (ownerStores.length > 0) {
+          localStorage.setItem(
+            ownerKey,
+            JSON.stringify(
+              ownerStores.map(t =>
+                t.id === tenantId
+                  ? {
+                      ...t,
+                      partnerId: newPartner?.id ?? null,
+                      partnerCode: newPartner?.referralCode,
+                      partnerName: newPartner?.fullName,
+                    }
+                  : t
+              )
+            )
+          );
+        }
+      }
+
+      appendPartnerAudit({
+        action: 'partner_link_updated',
+        targetType: 'store',
+        targetId: tenantId,
+        targetLabel: target.tenant.name,
+        details: `Vínculo alterado de "${oldLabel}" para "${newLabel}".${reason ? ` Motivo: ${reason}` : ''}`,
+      });
+
+      return { success: true };
+    },
+    [appendPartnerAudit]
+  );
+
+  const adminMarkPartnerPayoutPaid = useCallback(
+    (
+      partnerId: string,
+      options: { paidDate: string; notes?: string }
+    ): { success: boolean; payout?: PartnerPayout; error?: string } => {
+      const allPartners = safeParseJSON<PartnerRecord[]>(localStorage.getItem(PARTNERS_KEY), []);
+      const partner = allPartners.find(p => p.id === partnerId);
+      if (!partner) return { success: false, error: 'Parceiro não encontrado.' };
+
+      const existingComms = safeParseJSON<PartnerCommission[]>(localStorage.getItem(PARTNER_COMMISSIONS_KEY), []);
+      const avail = existingComms.filter(c => c.partnerId === partnerId && c.status === 'available');
+      const total = roundMoney(avail.reduce((s, c) => s + c.amount, 0));
+
+      if (total <= 0) {
+        return { success: false, error: 'Este parceiro não possui saldo disponível para pagamento.' };
+      }
+
+      const months = Array.from(new Set(avail.map(c => c.referenceMonth).filter(Boolean))).sort();
+      const fmtYM = (ym: string) => {
+        const [y, m] = ym.split('-');
+        return m && y ? `${m}/${y}` : ym;
+      };
+      const periodLabel =
+        months.length === 1
+          ? fmtYM(months[0])
+          : months.length > 1
+          ? `${fmtYM(months[0])} a ${fmtYM(months[months.length - 1])}`
+          : getTodayYMD().slice(0, 7);
+
+      const payoutId = `ppay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const paidByName = currentUser?.fullName || 'Super Admin';
+      const nowIso = new Date().toISOString();
+
+      const payout: PartnerPayout = {
+        id: payoutId,
+        partnerId: partner.id,
+        partnerName: partner.fullName,
+        partnerCpf: partner.cpf,
+        partnerCode: partner.referralCode,
+        amount: total,
+        pixKeyType: partner.pixKeyType,
+        pixKeyValue: partner.pixKeyValue,
+        pixHolderName: partner.pixHolderName,
+        periodLabel,
+        paidDate: options.paidDate || getTodayYMD(),
+        paidByName,
+        commissionIds: avail.map(c => c.id),
+        notes: options.notes?.trim() || undefined,
+        createdAt: nowIso,
+      };
+
+      const existingPayouts = safeParseJSON<PartnerPayout[]>(localStorage.getItem(PARTNER_PAYOUTS_KEY), []);
+      const nextPayouts = [payout, ...existingPayouts];
+      localStorage.setItem(PARTNER_PAYOUTS_KEY, JSON.stringify(nextPayouts));
+      setPartnerPayouts(nextPayouts);
+
+      const paidIdsSet = new Set(avail.map(c => c.id));
+      const nextComms = existingComms.map(c =>
+        paidIdsSet.has(c.id) ? { ...c, status: 'paid' as const, payoutId } : c
+      );
+      localStorage.setItem(PARTNER_COMMISSIONS_KEY, JSON.stringify(nextComms));
+      setPartnerCommissions(nextComms);
+
+      appendPartnerAudit({
+        action: 'payout_marked_paid',
+        targetType: 'payout',
+        targetId: payoutId,
+        targetLabel: `${partner.fullName} (${partner.referralCode})`,
+        details: `Pagamento de R$ ${total.toFixed(2).replace('.', ',')} marcado como pago em ${options.paidDate} por ${paidByName} (período: ${periodLabel}, Pix: ${partner.pixKeyValue}).`,
+      });
+
+      return { success: true, payout };
+    },
+    [appendPartnerAudit, currentUser]
+  );
+
+  const updatePartnerProgramSettings = useCallback(
+    (updates: Partial<PartnerProgramSettings>) => {
+      setPartnerProgramSettings(prev => {
+        const next: PartnerProgramSettings = {
+          ...prev,
+          ...updates,
+          updatedAt: new Date().toISOString(),
+        };
+        localStorage.setItem(PARTNER_SETTINGS_KEY, JSON.stringify(next));
+
+        if (updates.commissionPercent !== undefined && updates.commissionPercent !== prev.commissionPercent) {
+          appendPartnerAudit({
+            action: 'commission_percent_changed',
+            targetType: 'settings',
+            targetLabel: 'Percentual de Comissão',
+            details: `Percentual alterado de ${prev.commissionPercent}% para ${next.commissionPercent}% (válido somente para lançamentos futuros).`,
+          });
+        } else {
+          appendPartnerAudit({
+            action: 'program_settings_changed',
+            targetType: 'settings',
+            targetLabel: 'Configurações do Programa',
+            details: `Parâmetros atualizados: mínimo R$ ${next.minPayoutAmount.toFixed(2).replace('.', ',')}, dia de pagamento ${next.payoutDay}, novos cadastros ${next.allowNewSignups ? 'ativados' : 'pausados'}.`,
+          });
+        }
+
+        return next;
+      });
+    },
+    [appendPartnerAudit]
+  );
 
   const updateSelectedPlan = useCallback(
     (planId: VarejouPlanId, billingCycle: BillingCycle) => {
@@ -2339,11 +3248,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tenantMembers: currentTenantMembers,
         tenantSettings,
         isPlatformAdmin,
+        isPartner,
+        currentPartner,
         isAdminPreviewingClient,
         adminPreviewTenantId,
         hasPaidAccess,
         isAccessBlocked,
         blockedReason,
+        partners,
+        partnerCommissions,
+        partnerPayouts,
+        partnerProgramSettings,
+        partnerAuditLogs,
         confirmPayment,
         updateSelectedPlan,
         invitations: invitations.filter(i => i.tenantId === effectiveCurrentTenant?.id),
@@ -2372,8 +3288,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         adminGrantAccessDays,
         adminAddFinancialEntry,
         adminMarkFinancialEntryPaid,
+        adminCancelFinancialEntry,
         adminDeleteFinancialEntry,
         updateAdminSettings,
+        findPartnerByCode,
+        registerPartner,
+        updatePartnerSelfData,
+        adminUpdatePartnerStatus,
+        adminUpdateStorePartner,
+        adminMarkPartnerPayoutPaid,
+        updatePartnerProgramSettings,
       }}
     >
       {children}

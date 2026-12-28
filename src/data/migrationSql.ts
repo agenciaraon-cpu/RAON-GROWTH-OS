@@ -638,4 +638,208 @@ CREATE POLICY "Gestão taxas por financeiro" ON public.payment_fee_settings FOR 
   OR public.has_role(tenant_id, 'manager')
   OR public.has_role(tenant_id, 'financial')
 );
+
+-- ==============================================================================
+-- 19. PROGRAMA DE PARCEIROS E COMISSÕES (ADITIVO E IDEMPOTENTE — NÃO APAGA DADOS)
+-- ==============================================================================
+
+-- Lojas antigas permanecem intactas com partner_id = NULL
+ALTER TABLE public.tenants
+  ADD COLUMN IF NOT EXISTS partner_id UUID,
+  ADD COLUMN IF NOT EXISTS city TEXT;
+
+CREATE TABLE IF NOT EXISTS public.partner_program_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1,
+  commission_percent NUMERIC(5,2) NOT NULL DEFAULT 30.00,
+  min_payout_amount NUMERIC(10,2) NOT NULL DEFAULT 50.00,
+  payout_day INTEGER NOT NULL DEFAULT 10,
+  allow_new_signups BOOLEAN NOT NULL DEFAULT true,
+  terms_text TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.partner_program_settings (id, commission_percent, min_payout_amount, payout_day, allow_new_signups)
+VALUES (1, 30.00, 50.00, 10, true)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.partners (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  cpf TEXT NOT NULL UNIQUE,
+  whatsapp TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  city_state TEXT NOT NULL,
+  pix_key_type TEXT NOT NULL CHECK (pix_key_type IN ('cpf', 'cnpj', 'email', 'phone', 'random')),
+  pix_key_value TEXT NOT NULL,
+  pix_holder_name TEXT NOT NULL,
+  referral_code TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'terminated')),
+  terms_accepted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'tenants_partner_id_fkey'
+  ) THEN
+    ALTER TABLE public.tenants
+      ADD CONSTRAINT tenants_partner_id_fkey
+      FOREIGN KEY (partner_id) REFERENCES public.partners(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_tenants_partner_id ON public.tenants(partner_id);
+CREATE INDEX IF NOT EXISTS idx_partners_referral_code ON public.partners(UPPER(referral_code));
+
+CREATE TABLE IF NOT EXISTS public.partner_payouts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  partner_id UUID NOT NULL REFERENCES public.partners(id) ON DELETE CASCADE,
+  amount NUMERIC(10,2) NOT NULL CHECK (amount > 0),
+  pix_key_type TEXT NOT NULL,
+  pix_key_value TEXT NOT NULL,
+  pix_holder_name TEXT NOT NULL,
+  period_label TEXT NOT NULL,
+  paid_date DATE NOT NULL,
+  paid_by_name TEXT NOT NULL,
+  paid_by_user_id UUID REFERENCES auth.users(id),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.partner_commissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  partner_id UUID NOT NULL REFERENCES public.partners(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  payment_ref_id TEXT,
+  reference_month TEXT NOT NULL, -- YYYY-MM
+  reference_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  type TEXT NOT NULL CHECK (type IN ('commission', 'reversal')),
+  base_amount NUMERIC(10,2) NOT NULL,
+  percent NUMERIC(5,2) NOT NULL,
+  amount NUMERIC(10,2) NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'paid', 'reversed')),
+  payout_id UUID REFERENCES public.partner_payouts(id) ON DELETE SET NULL,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_partner_commissions_partner ON public.partner_commissions(partner_id, status);
+CREATE INDEX IF NOT EXISTS idx_partner_commissions_ref ON public.partner_commissions(payment_ref_id);
+
+CREATE TABLE IF NOT EXISTS public.partner_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  action TEXT NOT NULL,
+  actor_user_id UUID REFERENCES auth.users(id),
+  actor_name TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT,
+  target_label TEXT,
+  details TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Helpers RLS para parceiros e Super Admin
+CREATE OR REPLACE FUNCTION public.is_platform_admin()
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT COALESCE(
+    (SELECT is_platform_admin FROM public.profiles WHERE id = auth.uid()),
+    false
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.current_partner_id()
+RETURNS UUID LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT id FROM public.partners WHERE user_id = auth.uid() LIMIT 1;
+$$;
+
+-- Consulta segura de nome do indicador para tela de cadastro (sem expor CPF, Pix ou e-mail)
+CREATE OR REPLACE FUNCTION public.lookup_active_partner_by_code(p_code TEXT)
+RETURNS TABLE (referral_code TEXT, full_name TEXT, status TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT p.referral_code, p.full_name, p.status
+  FROM public.partners p
+  WHERE UPPER(p.referral_code) = UPPER(TRIM(p_code))
+    AND p.status = 'active'
+  LIMIT 1;
+$$;
+
+-- Visão resumida de lojas indicadas (somente campos permitidos ao parceiro)
+CREATE OR REPLACE VIEW public.partner_referred_stores_summary AS
+SELECT
+  t.id AS tenant_id,
+  t.partner_id,
+  t.name AS store_name,
+  t.city,
+  t.status AS tenant_status,
+  t.created_at AS registered_at
+FROM public.tenants t
+WHERE t.partner_id IS NOT NULL;
+
+ALTER TABLE public.partner_program_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.partners ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.partner_commissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.partner_payouts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.partner_audit_logs ENABLE ROW LEVEL SECURITY;
+
+-- Policies: partner_program_settings
+DROP POLICY IF EXISTS "Leitura pública configurações parceiros" ON public.partner_program_settings;
+CREATE POLICY "Leitura pública configurações parceiros" ON public.partner_program_settings FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Admin altera configurações parceiros" ON public.partner_program_settings;
+CREATE POLICY "Admin altera configurações parceiros" ON public.partner_program_settings FOR ALL
+  USING (public.is_platform_admin())
+  WITH CHECK (public.is_platform_admin());
+
+-- Policies: partners
+DROP POLICY IF EXISTS "Parceiro lê próprio cadastro" ON public.partners;
+CREATE POLICY "Parceiro lê próprio cadastro" ON public.partners FOR SELECT
+  USING (user_id = auth.uid() OR public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Parceiro atualiza próprios dados permitidos" ON public.partners;
+CREATE POLICY "Parceiro atualiza próprios dados permitidos" ON public.partners FOR UPDATE
+  USING (user_id = auth.uid() OR public.is_platform_admin())
+  WITH CHECK (user_id = auth.uid() OR public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Inserção parceiro autenticado ou admin" ON public.partners;
+CREATE POLICY "Inserção parceiro autenticado ou admin" ON public.partners FOR INSERT
+  WITH CHECK (user_id = auth.uid() OR public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Admin remove parceiro" ON public.partners;
+CREATE POLICY "Admin remove parceiro" ON public.partners FOR DELETE
+  USING (public.is_platform_admin());
+
+-- Policies: partner_commissions
+DROP POLICY IF EXISTS "Parceiro lê próprias comissões" ON public.partner_commissions;
+CREATE POLICY "Parceiro lê próprias comissões" ON public.partner_commissions FOR SELECT
+  USING (partner_id = public.current_partner_id() OR public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Apenas admin gerencia comissões" ON public.partner_commissions;
+CREATE POLICY "Apenas admin gerencia comissões" ON public.partner_commissions FOR ALL
+  USING (public.is_platform_admin())
+  WITH CHECK (public.is_platform_admin());
+
+-- Policies: partner_payouts
+DROP POLICY IF EXISTS "Parceiro lê próprios pagamentos" ON public.partner_payouts;
+CREATE POLICY "Parceiro lê próprios pagamentos" ON public.partner_payouts FOR SELECT
+  USING (partner_id = public.current_partner_id() OR public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Apenas admin gerencia pagamentos parceiros" ON public.partner_payouts;
+CREATE POLICY "Apenas admin gerencia pagamentos parceiros" ON public.partner_payouts FOR ALL
+  USING (public.is_platform_admin())
+  WITH CHECK (public.is_platform_admin());
+
+-- Policies: partner_audit_logs
+DROP POLICY IF EXISTS "Apenas admin lê auditoria parceiros" ON public.partner_audit_logs;
+CREATE POLICY "Apenas admin lê auditoria parceiros" ON public.partner_audit_logs FOR SELECT
+  USING (public.is_platform_admin());
+
+DROP POLICY IF EXISTS "Registro auditoria autenticado" ON public.partner_audit_logs;
+CREATE POLICY "Registro auditoria autenticado" ON public.partner_audit_logs FOR INSERT
+  WITH CHECK (auth.uid() IS NOT NULL);
 `;
+
