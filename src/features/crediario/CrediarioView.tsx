@@ -313,14 +313,25 @@ export const CrediarioView: React.FC = () => {
 
       {/* Lista de Clientes no Crediário */}
       {filtered.length === 0 ? (
-        <div className="p-12 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl space-y-2.5">
+        <div className="p-10 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl space-y-3">
           <Wallet className="w-10 h-10 text-slate-400 mx-auto opacity-50" />
           <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
             Nenhum cliente encontrado neste filtro de crediário
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            As vendas feitas na forma de pagamento Crediário no PDV e os saldos lançados na ficha do cliente aparecem automaticamente aqui.
+            As vendas feitas na forma de pagamento <strong>Crediário</strong> no PDV e os saldos lançados na ficha do cliente aparecem automaticamente aqui com as ações:
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] font-bold">
+            <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+              Cobrança no WhatsApp
+            </span>
+            <span className="px-3 py-1.5 rounded-xl bg-emerald-600/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+              Dar Baixa (parcial/total)
+            </span>
+            <span className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              Novo Lançamento
+            </span>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

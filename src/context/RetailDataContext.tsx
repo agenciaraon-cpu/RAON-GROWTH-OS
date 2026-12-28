@@ -1,5 +1,18 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Product, Client, ClientCreditTransaction, Sale, SaleItem, PaymentMethod } from '../types';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  Product,
+  Client,
+  ClientCreditTransaction,
+  ClientStoreCreditTransaction,
+  Sale,
+  SaleItem,
+  PaymentMethod,
+  CashRegister,
+  CashMovement,
+  SaleReturn,
+  ReturnedSaleItemRecord,
+  AuditLog,
+} from '../types';
 import { useAuth } from './AuthContext';
 
 export function getClientFinancials(client: Client) {
@@ -16,20 +29,66 @@ export function getClientFinancials(client: Client) {
       : remainingDebt === 0 && totalPaid > 0
       ? 100
       : 0;
+  const storeCreditBalance = Math.max(0, Number(client.storeCreditBalance ?? 0) || 0);
 
   return {
     totalDebt,
     totalPaid,
     remainingDebt,
     paidPercent,
+    storeCreditBalance,
   };
+}
+
+export interface RegisterSummary {
+  initialAmount: number;
+  cashSales: number;
+  suprimentos: number;
+  sangrias: number;
+  refundsCash: number;
+  adjustmentsCash: number;
+  expectedCash: number;
+  totalsByPayment: {
+    dinheiro: number;
+    pix: number;
+    cartao_credito: number;
+    cartao_debito: number;
+    crediario: number;
+    credito_cliente: number;
+  };
+  salesCount: number;
 }
 
 interface RetailDataContextType {
   products: Product[];
   clients: Client[];
   sales: Sale[];
+  cashRegisters: CashRegister[];
+  cashMovements: CashMovement[];
+  saleReturns: SaleReturn[];
+  auditLogs: AuditLog[];
   isLoading: boolean;
+
+  // Cash Register State & Helpers
+  currentOpenRegister: CashRegister | null;
+  canManageAllRegisters: boolean;
+  getRegisterSummary: (registerId: string) => RegisterSummary;
+  openCashRegister: (initialAmount: number) => Promise<{ success: boolean; register?: CashRegister; error?: string }>;
+  addCashMovement: (
+    registerId: string,
+    type: 'sangria' | 'suprimento',
+    amount: number,
+    reason: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  closeCashRegister: (
+    registerId: string,
+    countedAmount: number,
+    closingNotes?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  reopenCashRegister: (
+    registerId: string,
+    reason: string
+  ) => Promise<{ success: boolean; error?: string }>;
 
   // Product Actions
   addProduct: (data: Omit<Product, 'id' | 'tenantId' | 'createdAt' | 'updatedAt'>) => Promise<Product>;
@@ -59,10 +118,23 @@ interface RetailDataContextType {
     clientName: string;
     items: SaleItem[];
     discount: number;
+    storeCreditUsed?: number;
     paymentMethod: PaymentMethod;
     paymentDueDate?: string;
     amountPaid?: number;
   }) => Promise<{ success: boolean; sale?: Sale; error?: string }>;
+
+  // Cancel / Return / Exchange Actions
+  cancelSale: (
+    saleId: string,
+    reason: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  processSaleReturn: (data: {
+    saleId: string;
+    items: { productId: string; quantity: number }[];
+    reason: string;
+    resolution: 'refund' | 'exchange_credit';
+  }) => Promise<{ success: boolean; saleReturn?: SaleReturn; error?: string }>;
 
   // Dashboard Aggregates
   metrics: {
@@ -78,98 +150,401 @@ interface RetailDataContextType {
 
 const RetailDataContext = createContext<RetailDataContextType | undefined>(undefined);
 
+function safeReadArray<T>(key: string): T[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentTenant, currentUser } = useAuth();
+  const { currentTenant, currentUser, currentMemberRole, isPlatformAdmin } = useAuth();
   const tenantId = currentTenant?.id || 'default-tenant';
 
   const [products, setProducts] = useState<Product[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
+  const [cashRegisters, setCashRegisters] = useState<CashRegister[]>([]);
+  const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
+  const [saleReturns, setSaleReturns] = useState<SaleReturn[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Load tenant-isolated data from localStorage (always empty for new stores)
+  // Load tenant-isolated data from localStorage (never wipes existing records)
   useEffect(() => {
     if (!currentTenant) {
       setProducts([]);
       setClients([]);
       setSales([]);
+      setCashRegisters([]);
+      setCashMovements([]);
+      setSaleReturns([]);
+      setAuditLogs([]);
       setIsLoading(false);
       return;
     }
     setIsLoading(true);
-
-    const productsKey = `varejou_products_${currentTenant.id}`;
-    const clientsKey = `varejou_clients_${currentTenant.id}`;
-    const salesKey = `varejou_sales_${currentTenant.id}`;
-
-    // Products
-    const savedProducts = localStorage.getItem(productsKey);
-    if (savedProducts) {
-      try {
-        const parsed = JSON.parse(savedProducts);
-        setProducts(Array.isArray(parsed) ? parsed : []);
-      } catch {
-        setProducts([]);
-        localStorage.setItem(productsKey, JSON.stringify([]));
-      }
-    } else {
-      setProducts([]);
-      localStorage.setItem(productsKey, JSON.stringify([]));
-    }
-
-    // Clients
-    const savedClients = localStorage.getItem(clientsKey);
-    if (savedClients) {
-      try {
-        const parsed = JSON.parse(savedClients);
-        setClients(Array.isArray(parsed) ? parsed : []);
-      } catch {
-        setClients([]);
-        localStorage.setItem(clientsKey, JSON.stringify([]));
-      }
-    } else {
-      setClients([]);
-      localStorage.setItem(clientsKey, JSON.stringify([]));
-    }
-
-    // Sales
-    const savedSales = localStorage.getItem(salesKey);
-    if (savedSales) {
-      try {
-        const parsed = JSON.parse(savedSales);
-        setSales(Array.isArray(parsed) ? parsed : []);
-      } catch {
-        setSales([]);
-        localStorage.setItem(salesKey, JSON.stringify([]));
-      }
-    } else {
-      setSales([]);
-      localStorage.setItem(salesKey, JSON.stringify([]));
-    }
-
+    const id = currentTenant.id;
+    setProducts(safeReadArray<Product>(`varejou_products_${id}`));
+    setClients(safeReadArray<Client>(`varejou_clients_${id}`));
+    setSales(safeReadArray<Sale>(`varejou_sales_${id}`));
+    setCashRegisters(safeReadArray<CashRegister>(`varejou_cash_registers_${id}`));
+    setCashMovements(safeReadArray<CashMovement>(`varejou_cash_movements_${id}`));
+    setSaleReturns(safeReadArray<SaleReturn>(`varejou_sale_returns_${id}`));
+    setAuditLogs(safeReadArray<AuditLog>(`varejou_audit_logs_${id}`));
     setIsLoading(false);
   }, [currentTenant?.id]);
 
-  // Sync back to localStorage
-  const saveProducts = (newProducts: Product[]) => {
-    setProducts(newProducts);
-    if (currentTenant) {
-      localStorage.setItem(`varejou_products_${currentTenant.id}`, JSON.stringify(newProducts));
-    }
+  // Persistence helpers
+  const saveProducts = (next: Product[]) => {
+    setProducts(next);
+    if (currentTenant) localStorage.setItem(`varejou_products_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveClients = (next: Client[]) => {
+    setClients(next);
+    if (currentTenant) localStorage.setItem(`varejou_clients_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveSales = (next: Sale[]) => {
+    setSales(next);
+    if (currentTenant) localStorage.setItem(`varejou_sales_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveRegisters = (next: CashRegister[]) => {
+    setCashRegisters(next);
+    if (currentTenant) localStorage.setItem(`varejou_cash_registers_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveMovements = (next: CashMovement[]) => {
+    setCashMovements(next);
+    if (currentTenant) localStorage.setItem(`varejou_cash_movements_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveReturns = (next: SaleReturn[]) => {
+    setSaleReturns(next);
+    if (currentTenant) localStorage.setItem(`varejou_sale_returns_${currentTenant.id}`, JSON.stringify(next));
+  };
+  const saveAudit = (next: AuditLog[]) => {
+    setAuditLogs(next);
+    if (currentTenant) localStorage.setItem(`varejou_audit_logs_${currentTenant.id}`, JSON.stringify(next));
   };
 
-  const saveClients = (newClients: Client[]) => {
-    setClients(newClients);
-    if (currentTenant) {
-      localStorage.setItem(`varejou_clients_${currentTenant.id}`, JSON.stringify(newClients));
-    }
+  const appendAudit = (
+    action: string,
+    entityType: string,
+    entityId: string | undefined,
+    metadata: Record<string, any>
+  ) => {
+    const entry: AuditLog = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant?.id || tenantId,
+      actorUserId: currentUser?.id,
+      actorName: currentUser?.fullName || 'Usuário',
+      action,
+      entityType,
+      entityId,
+      metadata,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [entry, ...auditLogs];
+    saveAudit(next);
+    return entry;
   };
 
-  const saveSales = (newSales: Sale[]) => {
-    setSales(newSales);
-    if (currentTenant) {
-      localStorage.setItem(`varejou_sales_${currentTenant.id}`, JSON.stringify(newSales));
+  // Permissions for Cash Register
+  const canManageAllRegisters = Boolean(
+    isPlatformAdmin ||
+      currentMemberRole === 'owner' ||
+      currentMemberRole === 'admin' ||
+      currentMemberRole === 'manager' ||
+      !currentMemberRole
+  );
+
+  // Current user's open register (or latest open register if owner/manager/admin)
+  const currentOpenRegister = useMemo(() => {
+    if (!currentUser) return null;
+    const ownOpen = cashRegisters.find(
+      r => r.status === 'open' && r.openedByUserId === currentUser.id
+    );
+    if (ownOpen) return ownOpen;
+    return null;
+  }, [cashRegisters, currentUser]);
+
+  // Helper: compute cash register conference summary
+  const getRegisterSummary = (registerId: string): RegisterSummary => {
+    const reg = cashRegisters.find(r => r.id === registerId);
+    const initialAmount = reg ? Number(reg.initialAmount || 0) : 0;
+
+    const moves = cashMovements.filter(m => m.cashRegisterId === registerId);
+    const cashSales = moves
+      .filter(m => m.type === 'sale_cash')
+      .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+    const suprimentos = moves
+      .filter(m => m.type === 'suprimento')
+      .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+    const sangrias = moves
+      .filter(m => m.type === 'sangria')
+      .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+    const refundsCash = moves
+      .filter(m => m.type === 'refund_cash')
+      .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+    const adjustmentsCash = moves
+      .filter(m => m.type === 'adjustment_refund')
+      .reduce((acc, m) => acc + Number(m.amount || 0), 0);
+
+    const linkedSales = sales.filter(s => s.cashRegisterId === registerId);
+    const totalsByPayment = {
+      dinheiro: 0,
+      pix: 0,
+      cartao_credito: 0,
+      cartao_debito: 0,
+      crediario: 0,
+      credito_cliente: 0,
+    };
+
+    for (const s of linkedSales) {
+      if (s.status === 'canceled') continue;
+      const creditUsed = Number(s.storeCreditUsed || 0);
+      if (creditUsed > 0) {
+        totalsByPayment.credito_cliente += creditUsed;
+      }
+      const netSale = Math.max(0, Number(s.total || 0) - Number(s.returnedTotal || 0));
+      if (s.paymentMethod === 'dinheiro') totalsByPayment.dinheiro += netSale;
+      else if (s.paymentMethod === 'pix') totalsByPayment.pix += netSale;
+      else if (s.paymentMethod === 'cartao_credito') totalsByPayment.cartao_credito += netSale;
+      else if (s.paymentMethod === 'cartao_debito') totalsByPayment.cartao_debito += netSale;
+      else if (s.paymentMethod === 'crediario') totalsByPayment.crediario += netSale;
+      else if (s.paymentMethod === 'credito_cliente') {
+        if (creditUsed === 0) totalsByPayment.credito_cliente += netSale;
+      }
     }
+
+    const expectedCash = Number(
+      (initialAmount + cashSales + suprimentos - sangrias - refundsCash - adjustmentsCash).toFixed(2)
+    );
+
+    return {
+      initialAmount,
+      cashSales: Number(cashSales.toFixed(2)),
+      suprimentos: Number(suprimentos.toFixed(2)),
+      sangrias: Number(sangrias.toFixed(2)),
+      refundsCash: Number(refundsCash.toFixed(2)),
+      adjustmentsCash: Number(adjustmentsCash.toFixed(2)),
+      expectedCash,
+      totalsByPayment: {
+        dinheiro: Number(totalsByPayment.dinheiro.toFixed(2)),
+        pix: Number(totalsByPayment.pix.toFixed(2)),
+        cartao_credito: Number(totalsByPayment.cartao_credito.toFixed(2)),
+        cartao_debito: Number(totalsByPayment.cartao_debito.toFixed(2)),
+        crediario: Number(totalsByPayment.crediario.toFixed(2)),
+        credito_cliente: Number(totalsByPayment.credito_cliente.toFixed(2)),
+      },
+      salesCount: linkedSales.filter(s => s.status !== 'canceled').length,
+    };
+  };
+
+  // Cash Register Actions
+  const openCashRegister = async (initialAmount: number) => {
+    if (!currentUser || !currentTenant) {
+      return { success: false, error: 'Sessão inválida para abrir caixa.' };
+    }
+    if (currentOpenRegister) {
+      return { success: false, error: 'Você já possui um caixa aberto.' };
+    }
+    const cleanAmount = Math.max(0, Number(initialAmount) || 0);
+    const nowIso = new Date().toISOString();
+    const newReg: CashRegister = {
+      id: `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      code: `CX-${String(cashRegisters.length + 1).padStart(4, '0')}`,
+      openedByUserId: currentUser.id,
+      openedByName: currentUser.fullName || 'Operador',
+      openedAt: nowIso,
+      initialAmount: cleanAmount,
+      status: 'open',
+    };
+
+    const openingMove: CashMovement = {
+      id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      cashRegisterId: newReg.id,
+      type: 'opening',
+      amount: cleanAmount,
+      reason: 'Abertura de caixa (fundo de troco)',
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Operador',
+      createdAt: nowIso,
+    };
+
+    saveRegisters([newReg, ...cashRegisters]);
+    saveMovements([openingMove, ...cashMovements]);
+    appendAudit('cash_open', 'cash_register', newReg.id, {
+      code: newReg.code,
+      amount: cleanAmount,
+      reason: 'Abertura de caixa',
+    });
+
+    return { success: true, register: newReg };
+  };
+
+  const addCashMovement = async (
+    registerId: string,
+    type: 'sangria' | 'suprimento',
+    amount: number,
+    reason: string
+  ) => {
+    if (!currentUser || !currentTenant) {
+      return { success: false, error: 'Sessão inválida.' };
+    }
+    const reg = cashRegisters.find(r => r.id === registerId);
+    if (!reg) return { success: false, error: 'Caixa não encontrado.' };
+    if (reg.status !== 'open') return { success: false, error: 'Não é possível movimentar um caixa fechado.' };
+    if (!canManageAllRegisters && reg.openedByUserId !== currentUser.id) {
+      return { success: false, error: 'Você só pode movimentar o próprio caixa.' };
+    }
+    const cleanAmount = Number(amount);
+    if (!cleanAmount || cleanAmount <= 0) {
+      return { success: false, error: 'Informe um valor maior que zero.' };
+    }
+    if (!reason.trim()) {
+      return { success: false, error: 'Informe o motivo da movimentação.' };
+    }
+
+    const move: CashMovement = {
+      id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      cashRegisterId: registerId,
+      type,
+      amount: Number(cleanAmount.toFixed(2)),
+      reason: reason.trim(),
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Operador',
+      createdAt: new Date().toISOString(),
+    };
+
+    saveMovements([move, ...cashMovements]);
+    appendAudit(type === 'sangria' ? 'cash_sangria' : 'cash_suprimento', 'cash_register', registerId, {
+      code: reg.code,
+      amount: move.amount,
+      reason: move.reason,
+    });
+    return { success: true };
+  };
+
+  const closeCashRegister = async (
+    registerId: string,
+    countedAmount: number,
+    closingNotes?: string
+  ) => {
+    if (!currentUser || !currentTenant) {
+      return { success: false, error: 'Sessão inválida.' };
+    }
+    const reg = cashRegisters.find(r => r.id === registerId);
+    if (!reg) return { success: false, error: 'Caixa não encontrado.' };
+    if (reg.status !== 'open') return { success: false, error: 'Este caixa já está fechado.' };
+    if (!canManageAllRegisters && reg.openedByUserId !== currentUser.id) {
+      return { success: false, error: 'Você só pode fechar o próprio caixa.' };
+    }
+
+    const summary = getRegisterSummary(registerId);
+    const counted = Math.max(0, Number(countedAmount) || 0);
+    const difference = Number((counted - summary.expectedCash).toFixed(2));
+    const nowIso = new Date().toISOString();
+
+    const updated = cashRegisters.map(r =>
+      r.id === registerId
+        ? {
+            ...r,
+            status: 'closed' as const,
+            closedByUserId: currentUser.id,
+            closedByName: currentUser.fullName || 'Operador',
+            closedAt: nowIso,
+            expectedCash: summary.expectedCash,
+            countedAmount: counted,
+            difference,
+            closingNotes: closingNotes?.trim() || undefined,
+            totalsByPayment: summary.totalsByPayment,
+          }
+        : r
+    );
+
+    const closingMove: CashMovement = {
+      id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      cashRegisterId: registerId,
+      type: 'closing',
+      amount: counted,
+      reason: `Fechamento de caixa • Esperado: R$ ${summary.expectedCash.toFixed(2).replace('.', ',')} • Diferença: R$ ${difference.toFixed(2).replace('.', ',')}`,
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Operador',
+      createdAt: nowIso,
+    };
+
+    saveRegisters(updated);
+    saveMovements([closingMove, ...cashMovements]);
+    appendAudit('cash_close', 'cash_register', registerId, {
+      code: reg.code,
+      expectedCash: summary.expectedCash,
+      countedAmount: counted,
+      difference,
+      reason: closingNotes?.trim() || 'Fechamento de caixa',
+    });
+
+    return { success: true };
+  };
+
+  const reopenCashRegister = async (registerId: string, reason: string) => {
+    if (!currentUser || !currentTenant) {
+      return { success: false, error: 'Sessão inválida.' };
+    }
+    if (!canManageAllRegisters) {
+      return { success: false, error: 'Apenas Proprietário, Administrador ou Gerente podem reabrir um caixa fechado.' };
+    }
+    const reg = cashRegisters.find(r => r.id === registerId);
+    if (!reg) return { success: false, error: 'Caixa não encontrado.' };
+    if (reg.status === 'open') return { success: false, error: 'Este caixa já está aberto.' };
+    if (!reason.trim()) {
+      return { success: false, error: 'Informe o motivo para reabrir o caixa.' };
+    }
+    const userAlreadyHasOpen = cashRegisters.some(
+      r => r.status === 'open' && r.openedByUserId === reg.openedByUserId && r.id !== registerId
+    );
+    if (userAlreadyHasOpen) {
+      return { success: false, error: 'Este usuário já possui outro caixa aberto no momento.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = cashRegisters.map(r =>
+      r.id === registerId
+        ? {
+            ...r,
+            status: 'open' as const,
+            reopenedByName: currentUser.fullName || 'Gestor',
+            reopenedAt: nowIso,
+            reopenReason: reason.trim(),
+          }
+        : r
+    );
+
+    const reopenMove: CashMovement = {
+      id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      cashRegisterId: registerId,
+      type: 'reopen',
+      amount: 0,
+      reason: `Caixa reaberto: ${reason.trim()}`,
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Gestor',
+      createdAt: nowIso,
+    };
+
+    saveRegisters(updated);
+    saveMovements([reopenMove, ...cashMovements]);
+    appendAudit('cash_reopen', 'cash_register', registerId, {
+      code: reg.code,
+      reason: reason.trim(),
+    });
+    return { success: true };
   };
 
   // Product Actions
@@ -178,7 +553,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const primaryImage = cleanImages[0] || data.imageUrl;
     const newProduct: Product = {
       ...data,
-      images: cleanImages.length > 0 ? cleanImages : (primaryImage ? [primaryImage] : []),
+      images: cleanImages.length > 0 ? cleanImages : primaryImage ? [primaryImage] : [],
       imageUrl: primaryImage,
       id: `prod-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       tenantId: currentTenant?.id || 'default',
@@ -192,12 +567,16 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const updateProduct = async (id: string, updates: Partial<Product>) => {
     const updated = products.map(p => {
       if (p.id !== id) return p;
-      const nextImages = updates.images !== undefined
-        ? updates.images.filter(Boolean).slice(0, 2)
-        : p.images;
-      const nextImageUrl = updates.images !== undefined
-        ? (nextImages && nextImages[0] ? nextImages[0] : undefined)
-        : (updates.imageUrl !== undefined ? updates.imageUrl : p.imageUrl);
+      const nextImages =
+        updates.images !== undefined ? updates.images.filter(Boolean).slice(0, 2) : p.images;
+      const nextImageUrl =
+        updates.images !== undefined
+          ? nextImages && nextImages[0]
+            ? nextImages[0]
+            : undefined
+          : updates.imageUrl !== undefined
+          ? updates.imageUrl
+          : p.imageUrl;
       return {
         ...p,
         ...updates,
@@ -210,19 +589,17 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteProduct = async (id: string) => {
-    const filtered = products.filter(p => p.id !== id);
-    saveProducts(filtered);
+    saveProducts(products.filter(p => p.id !== id));
   };
 
   const adjustStock = async (id: string, delta: number) => {
-    const updated = products.map(p => {
-      if (p.id === id) {
-        const newStock = Math.max(0, p.currentStock + delta);
-        return { ...p, currentStock: newStock, updatedAt: new Date().toISOString() };
-      }
-      return p;
-    });
-    saveProducts(updated);
+    saveProducts(
+      products.map(p =>
+        p.id === id
+          ? { ...p, currentStock: Math.max(0, p.currentStock + delta), updatedAt: new Date().toISOString() }
+          : p
+      )
+    );
   };
 
   // Client Actions
@@ -265,6 +642,8 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       totalDebt: initialTotalDebt,
       totalPaid: initialPaid,
       currentDebt: remainingDebt,
+      storeCreditBalance: Math.max(0, Number(data.storeCreditBalance ?? 0) || 0),
+      storeCreditHistory: data.storeCreditHistory || [],
       creditHistory: autoHistory,
       id: `cli-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       tenantId: currentTenant?.id || 'default',
@@ -283,14 +662,15 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ...updates,
         updatedAt: new Date().toISOString(),
       };
-      // Keep remaining currentDebt consistent whenever totalDebt or totalPaid is updated
       if (updates.totalDebt !== undefined || updates.totalPaid !== undefined) {
         const nextTotalDebt = Math.max(0, Number(merged.totalDebt ?? merged.currentDebt) || 0);
         const nextTotalPaid = Math.max(0, Number(merged.totalPaid ?? 0) || 0);
         merged.totalDebt = nextTotalDebt;
         merged.totalPaid = nextTotalPaid;
         merged.currentDebt =
-          updates.currentDebt !== undefined && updates.totalDebt === undefined && updates.totalPaid === undefined
+          updates.currentDebt !== undefined &&
+          updates.totalDebt === undefined &&
+          updates.totalPaid === undefined
             ? Math.max(0, Number(updates.currentDebt) || 0)
             : Math.max(0, nextTotalDebt - nextTotalPaid);
       }
@@ -300,8 +680,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteClient = async (id: string) => {
-    const filtered = clients.filter(c => c.id !== id);
-    saveClients(filtered);
+    saveClients(clients.filter(c => c.id !== id));
   };
 
   const recordClientPayment = async (
@@ -366,7 +745,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         totalDebt: newTotalDebt,
         totalPaid: fin.totalPaid,
         currentDebt: newRemainingDebt,
-        paymentDueDate: paymentDueDate !== undefined ? (paymentDueDate || undefined) : c.paymentDueDate,
+        paymentDueDate: paymentDueDate !== undefined ? paymentDueDate || undefined : c.paymentDueDate,
         creditHistory: [newTx, ...(c.creditHistory || [])],
         updatedAt: new Date().toISOString(),
       };
@@ -380,6 +759,7 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     clientName: string;
     items: SaleItem[];
     discount: number;
+    storeCreditUsed?: number;
     paymentMethod: PaymentMethod;
     paymentDueDate?: string;
     amountPaid?: number;
@@ -388,14 +768,46 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return { success: false, error: 'O carrinho de vendas está vazio.' };
     }
 
+    if (!currentOpenRegister) {
+      return {
+        success: false,
+        error: 'Caixa fechado! Abra o caixa antes de registrar novas vendas.',
+      };
+    }
+
     const subtotal = data.items.reduce((acc, item) => acc + item.subtotal, 0);
-    const total = Math.max(0, subtotal - (data.discount || 0));
+    const grossTotal = Math.max(0, subtotal - (data.discount || 0));
 
-    // Calculate change if cash payment
-    const change = data.paymentMethod === 'dinheiro' && data.amountPaid && data.amountPaid > total
-      ? data.amountPaid - total
-      : 0;
+    let appliedCredit = 0;
+    if (data.clientId) {
+      const cli = clients.find(c => c.id === data.clientId);
+      const availableCredit = Math.max(0, Number(cli?.storeCreditBalance || 0));
+      if (data.paymentMethod === 'credito_cliente') {
+        appliedCredit = Math.min(availableCredit, grossTotal);
+        if (appliedCredit < grossTotal) {
+          return {
+            success: false,
+            error: `Crédito insuficiente (${availableCredit.toFixed(2).replace('.', ',')}). Selecione outra forma para o restante ou ative o abatimento parcial.`,
+          };
+        }
+      } else if (data.storeCreditUsed && data.storeCreditUsed > 0) {
+        appliedCredit = Math.min(availableCredit, data.storeCreditUsed, grossTotal);
+      }
+    } else if (data.paymentMethod === 'credito_cliente') {
+      return {
+        success: false,
+        error: 'Selecione um cliente cadastrado para usar Crédito de Troca.',
+      };
+    }
 
+    const netTotalToPay = Number(Math.max(0, grossTotal - appliedCredit).toFixed(2));
+
+    const change =
+      data.paymentMethod === 'dinheiro' && data.amountPaid && data.amountPaid > netTotalToPay
+        ? Number((data.amountPaid - netTotalToPay).toFixed(2))
+        : 0;
+
+    const nowIso = new Date().toISOString();
     const newSale: Sale = {
       id: `sale-${Date.now()}`,
       tenantId: currentTenant?.id || 'default',
@@ -403,16 +815,21 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       clientId: data.clientId,
       clientName: data.clientName || 'Consumidor Final',
       sellerName: currentUser?.fullName || 'Vendedor',
+      sellerUserId: currentUser?.id,
+      cashRegisterId: currentOpenRegister.id,
       items: data.items,
       subtotal,
       discount: data.discount || 0,
-      total,
+      storeCreditUsed: appliedCredit,
+      total: netTotalToPay,
       paymentMethod: data.paymentMethod,
-      paymentDueDate: data.paymentMethod === 'crediario' ? (data.paymentDueDate || undefined) : undefined,
+      paymentDueDate: data.paymentMethod === 'crediario' ? data.paymentDueDate || undefined : undefined,
       amountPaid: data.amountPaid,
       change,
       status: 'completed',
-      createdAt: new Date().toISOString(),
+      returnedTotal: 0,
+      returnedQuantities: {},
+      createdAt: nowIso,
     };
 
     // 1. Lower product stock automatically
@@ -422,91 +839,591 @@ export const RetailDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return {
           ...product,
           currentStock: Math.max(0, product.currentStock - soldItem.quantity),
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         };
       }
       return product;
     });
     saveProducts(updatedProducts);
 
-    // 2. If crediario (a prazo), add to client totalDebt, currentDebt, due date and history
-    if (data.paymentMethod === 'crediario' && data.clientId) {
+    // 2. Update client (storeCredit balance + crediario debt)
+    if (data.clientId && (appliedCredit > 0 || (data.paymentMethod === 'crediario' && netTotalToPay > 0))) {
       const updatedClients = clients.map(client => {
-        if (client.id === data.clientId) {
-          const fin = getClientFinancials(client);
-          const newTotalDebt = Number((fin.totalDebt + total).toFixed(2));
+        if (client.id !== data.clientId) return client;
+        let next = { ...client, updatedAt: nowIso };
+
+        if (appliedCredit > 0) {
+          const prevBal = Math.max(0, Number(next.storeCreditBalance || 0));
+          const creditTx: ClientStoreCreditTransaction = {
+            id: `scr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            type: 'use',
+            amount: appliedCredit,
+            description: `Crédito usado na venda ${newSale.code}`,
+            saleId: newSale.id,
+            userName: currentUser?.fullName || 'Operador',
+            createdAt: nowIso,
+          };
+          next = {
+            ...next,
+            storeCreditBalance: Math.max(0, Number((prevBal - appliedCredit).toFixed(2))),
+            storeCreditHistory: [creditTx, ...(next.storeCreditHistory || [])],
+          };
+        }
+
+        if (data.paymentMethod === 'crediario' && netTotalToPay > 0) {
+          const fin = getClientFinancials(next);
+          const newTotalDebt = Number((fin.totalDebt + netTotalToPay).toFixed(2));
           const newRemaining = Math.max(0, Number((newTotalDebt - fin.totalPaid).toFixed(2)));
           const newTx: ClientCreditTransaction = {
             id: `tx-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
             type: 'charge',
-            amount: total,
+            amount: netTotalToPay,
             description: `Compra no Crediário (${newSale.code})`,
             saleId: newSale.id,
-            createdAt: new Date().toISOString(),
+            createdAt: nowIso,
           };
-          return {
-            ...client,
+          next = {
+            ...next,
             totalDebt: newTotalDebt,
             totalPaid: fin.totalPaid,
             currentDebt: newRemaining,
-            paymentDueDate: data.paymentDueDate || client.paymentDueDate,
-            creditHistory: [newTx, ...(client.creditHistory || [])],
-            updatedAt: new Date().toISOString(),
+            paymentDueDate: data.paymentDueDate || next.paymentDueDate,
+            creditHistory: [newTx, ...(next.creditHistory || [])],
           };
         }
-        return client;
+        return next;
       });
       saveClients(updatedClients);
+
+      if (appliedCredit > 0) {
+        appendAudit('credit_use', 'client', data.clientId, {
+          saleCode: newSale.code,
+          amount: appliedCredit,
+          reason: `Abatimento de crédito de troca na venda ${newSale.code}`,
+        });
+      }
     }
 
-    // 3. Save sale
-    saveSales([newSale, ...sales]);
+    // 3. If cash payment (> 0), record physical cash inflow in the open register
+    if (data.paymentMethod === 'dinheiro' && netTotalToPay > 0 && currentUser) {
+      const cashMove: CashMovement = {
+        id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        tenantId: currentTenant?.id || 'default',
+        cashRegisterId: currentOpenRegister.id,
+        type: 'sale_cash',
+        amount: netTotalToPay,
+        reason: `Venda em dinheiro (${newSale.code})`,
+        saleId: newSale.id,
+        saleCode: newSale.code,
+        userId: currentUser.id,
+        userName: currentUser.fullName || 'Operador',
+        createdAt: nowIso,
+      };
+      saveMovements([cashMove, ...cashMovements]);
+    }
 
+    // 4. Save sale
+    saveSales([newSale, ...sales]);
     return { success: true, sale: newSale };
   };
 
-  // Metrics
+  // Cancel sale (full reversal without deleting the record)
+  const cancelSale = async (saleId: string, reason: string) => {
+    if (!currentUser || !currentTenant) return { success: false, error: 'Sessão inválida.' };
+    if (!reason.trim()) return { success: false, error: 'Informe o motivo obrigatório do cancelamento.' };
+
+    const sale = sales.find(s => s.id === saleId);
+    if (!sale) return { success: false, error: 'Venda não encontrada.' };
+    if (sale.status === 'canceled') return { success: false, error: 'Esta venda já está cancelada.' };
+
+    const nowIso = new Date().toISOString();
+    const returnedMap = sale.returnedQuantities || {};
+
+    // Remaining items to return to stock
+    const itemsToReturn: ReturnedSaleItemRecord[] = [];
+    for (const item of sale.items) {
+      const already = Number(returnedMap[item.productId] || 0);
+      const remaining = Math.max(0, item.quantity - already);
+      if (remaining > 0) {
+        itemsToReturn.push({
+          productId: item.productId,
+          productName: item.productName,
+          sku: item.sku,
+          quantity: remaining,
+          unitPrice: item.unitPrice,
+          subtotal: Number((remaining * item.unitPrice).toFixed(2)),
+        });
+      }
+    }
+
+    // 1. Restore stock
+    if (itemsToReturn.length > 0) {
+      saveProducts(
+        products.map(p => {
+          const found = itemsToReturn.find(i => i.productId === p.id);
+          if (!found) return p;
+          return {
+            ...p,
+            currentStock: p.currentStock + found.quantity,
+            updatedAt: nowIso,
+          };
+        })
+      );
+    }
+
+    const remainingRefundValue = Math.max(0, Number((sale.total - Number(sale.returnedTotal || 0)).toFixed(2)));
+    let targetRegisterId: string | undefined;
+    let adjustedOnOpenRegister = false;
+
+    // 2. Reverse cash if paid in dinheiro
+    if (sale.paymentMethod === 'dinheiro' && remainingRefundValue > 0) {
+      const origReg = sale.cashRegisterId
+        ? cashRegisters.find(r => r.id === sale.cashRegisterId)
+        : undefined;
+      if (origReg && origReg.status === 'open') {
+        targetRegisterId = origReg.id;
+        saveMovements([
+          {
+            id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId: currentTenant.id,
+            cashRegisterId: origReg.id,
+            type: 'refund_cash',
+            amount: remainingRefundValue,
+            reason: `Estorno cancelamento ${sale.code}: ${reason.trim()}`,
+            saleId: sale.id,
+            saleCode: sale.code,
+            userId: currentUser.id,
+            userName: currentUser.fullName || 'Operador',
+            createdAt: nowIso,
+          },
+          ...cashMovements,
+        ]);
+      } else if (currentOpenRegister) {
+        targetRegisterId = currentOpenRegister.id;
+        adjustedOnOpenRegister = true;
+        saveMovements([
+          {
+            id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId: currentTenant.id,
+            cashRegisterId: currentOpenRegister.id,
+            type: 'adjustment_refund',
+            amount: remainingRefundValue,
+            reason: `Ajuste estorno (caixa original fechado) ${sale.code}: ${reason.trim()}`,
+            saleId: sale.id,
+            saleCode: sale.code,
+            userId: currentUser.id,
+            userName: currentUser.fullName || 'Operador',
+            createdAt: nowIso,
+          },
+          ...cashMovements,
+        ]);
+      }
+    }
+
+    // 3. Reverse crediario debt OR refund store credit used
+    if (sale.clientId && (remainingRefundValue > 0 || Number(sale.storeCreditUsed || 0) > 0)) {
+      const creditUsed = Number(sale.storeCreditUsed || 0);
+      saveClients(
+        clients.map(c => {
+          if (c.id !== sale.clientId) return c;
+          let next = { ...c, updatedAt: nowIso };
+          if (sale.paymentMethod === 'crediario' && remainingRefundValue > 0) {
+            const fin = getClientFinancials(next);
+            const newTotalDebt = Math.max(0, Number((fin.totalDebt - remainingRefundValue).toFixed(2)));
+            const newRemaining = Math.max(0, Number((newTotalDebt - fin.totalPaid).toFixed(2)));
+            next = {
+              ...next,
+              totalDebt: newTotalDebt,
+              currentDebt: newRemaining,
+              creditHistory: [
+                {
+                  id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'payment',
+                  amount: remainingRefundValue,
+                  description: `Estorno cancelamento venda ${sale.code}: ${reason.trim()}`,
+                  saleId: sale.id,
+                  createdAt: nowIso,
+                },
+                ...(next.creditHistory || []),
+              ],
+            };
+          }
+          if (creditUsed > 0) {
+            const prevBal = Math.max(0, Number(next.storeCreditBalance || 0));
+            next = {
+              ...next,
+              storeCreditBalance: Number((prevBal + creditUsed).toFixed(2)),
+              storeCreditHistory: [
+                {
+                  id: `scr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'issue',
+                  amount: creditUsed,
+                  description: `Devolução de crédito (cancelamento ${sale.code})`,
+                  saleId: sale.id,
+                  userName: currentUser.fullName || 'Operador',
+                  createdAt: nowIso,
+                },
+                ...(next.storeCreditHistory || []),
+              ],
+            };
+          }
+          return next;
+        })
+      );
+    }
+
+    // 4. Record SaleReturn ledger
+    const ret: SaleReturn = {
+      id: `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      saleId: sale.id,
+      saleCode: sale.code,
+      type: 'cancel',
+      items: itemsToReturn,
+      totalAmount: remainingRefundValue,
+      reason: reason.trim(),
+      refundMethod:
+        sale.paymentMethod === 'dinheiro'
+          ? 'dinheiro'
+          : sale.paymentMethod === 'crediario'
+          ? 'abatimento_crediario'
+          : sale.paymentMethod === 'credito_cliente'
+          ? 'credito_cliente'
+          : 'estorno_outro',
+      cashRegisterId: targetRegisterId,
+      adjustedOnOpenRegister,
+      clientId: sale.clientId,
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Operador',
+      createdAt: nowIso,
+    };
+    saveReturns([ret, ...saleReturns]);
+
+    // 5. Mark sale as canceled (keep record!)
+    const nextReturnedQty: Record<string, number> = { ...returnedMap };
+    for (const item of sale.items) {
+      nextReturnedQty[item.productId] = item.quantity;
+    }
+    saveSales(
+      sales.map(s =>
+        s.id === sale.id
+          ? {
+              ...s,
+              status: 'canceled',
+              returnedTotal: s.total,
+              returnedQuantities: nextReturnedQty,
+              cancelReason: reason.trim(),
+              canceledAt: nowIso,
+              canceledBy: currentUser.fullName || 'Operador',
+            }
+          : s
+      )
+    );
+
+    appendAudit('sale_cancel', 'sale', sale.id, {
+      code: sale.code,
+      amount: remainingRefundValue,
+      reason: reason.trim(),
+      paymentMethod: sale.paymentMethod,
+      adjustedOnOpenRegister,
+    });
+
+    return { success: true };
+  };
+
+  // Partial or full return / exchange with store credit
+  const processSaleReturn = async (data: {
+    saleId: string;
+    items: { productId: string; quantity: number }[];
+    reason: string;
+    resolution: 'refund' | 'exchange_credit';
+  }) => {
+    if (!currentUser || !currentTenant) return { success: false, error: 'Sessão inválida.' };
+    if (!data.reason.trim()) return { success: false, error: 'Informe o motivo da devolução ou troca.' };
+    const sale = sales.find(s => s.id === data.saleId);
+    if (!sale) return { success: false, error: 'Venda não encontrada.' };
+    if (sale.status === 'canceled') return { success: false, error: 'Venda já cancelada.' };
+
+    if (data.resolution === 'exchange_credit' && !sale.clientId) {
+      return {
+        success: false,
+        error: 'Para gerar crédito de troca, a venda precisa estar vinculada a um cliente cadastrado.',
+      };
+    }
+
+    const prevReturnedMap = sale.returnedQuantities || {};
+    const validReturned: ReturnedSaleItemRecord[] = [];
+    for (const reqItem of data.items) {
+      const qty = Math.max(0, Math.floor(Number(reqItem.quantity) || 0));
+      if (qty <= 0) continue;
+      const saleItem = sale.items.find(i => i.productId === reqItem.productId);
+      if (!saleItem) continue;
+      const already = Number(prevReturnedMap[reqItem.productId] || 0);
+      const maxAllowed = Math.max(0, saleItem.quantity - already);
+      const finalQty = Math.min(qty, maxAllowed);
+      if (finalQty > 0) {
+        validReturned.push({
+          productId: saleItem.productId,
+          productName: saleItem.productName,
+          sku: saleItem.sku,
+          quantity: finalQty,
+          unitPrice: saleItem.unitPrice,
+          subtotal: Number((finalQty * saleItem.unitPrice).toFixed(2)),
+        });
+      }
+    }
+
+    if (validReturned.length === 0) {
+      return { success: false, error: 'Selecione pelo menos 1 item e quantidade válida para devolver.' };
+    }
+
+    const grossReturned = validReturned.reduce((acc, i) => acc + i.subtotal, 0);
+    // Cap returned amount proportionally so it never exceeds remaining net sale value
+    const remainingCap = Math.max(0, Number((sale.total + Number(sale.storeCreditUsed || 0) - Number(sale.returnedTotal || 0)).toFixed(2)));
+    const returnTotal = Number(Math.min(grossReturned, remainingCap).toFixed(2));
+    const nowIso = new Date().toISOString();
+
+    // 1. Restore returned quantities to stock
+    saveProducts(
+      products.map(p => {
+        const ret = validReturned.find(i => i.productId === p.id);
+        if (!ret) return p;
+        return {
+          ...p,
+          currentStock: p.currentStock + ret.quantity,
+          updatedAt: nowIso,
+        };
+      })
+    );
+
+    // 2. Financial effect
+    let refundMethod: SaleReturn['refundMethod'] = 'estorno_outro';
+    let targetRegisterId: string | undefined;
+    let adjustedOnOpenRegister = false;
+
+    if (data.resolution === 'exchange_credit' && sale.clientId) {
+      refundMethod = 'credito_cliente';
+      const retId = `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      saveClients(
+        clients.map(c => {
+          if (c.id !== sale.clientId) return c;
+          const prevBal = Math.max(0, Number(c.storeCreditBalance || 0));
+          return {
+            ...c,
+            storeCreditBalance: Number((prevBal + returnTotal).toFixed(2)),
+            storeCreditHistory: [
+              {
+                id: `scr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                type: 'issue',
+                amount: returnTotal,
+                description: `Crédito de troca (${sale.code}): ${data.reason.trim()}`,
+                saleId: sale.id,
+                returnId: retId,
+                userName: currentUser.fullName || 'Operador',
+                createdAt: nowIso,
+              },
+              ...(c.storeCreditHistory || []),
+            ],
+            updatedAt: nowIso,
+          };
+        })
+      );
+
+      appendAudit('credit_issue', 'client', sale.clientId, {
+        saleCode: sale.code,
+        amount: returnTotal,
+        reason: data.reason.trim(),
+      });
+    } else if (sale.paymentMethod === 'dinheiro') {
+      refundMethod = 'dinheiro';
+      const origReg = sale.cashRegisterId
+        ? cashRegisters.find(r => r.id === sale.cashRegisterId)
+        : undefined;
+      if (origReg && origReg.status === 'open') {
+        targetRegisterId = origReg.id;
+        saveMovements([
+          {
+            id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId: currentTenant.id,
+            cashRegisterId: origReg.id,
+            type: 'refund_cash',
+            amount: returnTotal,
+            reason: `Devolução venda ${sale.code}: ${data.reason.trim()}`,
+            saleId: sale.id,
+            saleCode: sale.code,
+            userId: currentUser.id,
+            userName: currentUser.fullName || 'Operador',
+            createdAt: nowIso,
+          },
+          ...cashMovements,
+        ]);
+      } else if (currentOpenRegister) {
+        targetRegisterId = currentOpenRegister.id;
+        adjustedOnOpenRegister = true;
+        saveMovements([
+          {
+            id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId: currentTenant.id,
+            cashRegisterId: currentOpenRegister.id,
+            type: 'adjustment_refund',
+            amount: returnTotal,
+            reason: `Ajuste devolução (caixa fechado) ${sale.code}: ${data.reason.trim()}`,
+            saleId: sale.id,
+            saleCode: sale.code,
+            userId: currentUser.id,
+            userName: currentUser.fullName || 'Operador',
+            createdAt: nowIso,
+          },
+          ...cashMovements,
+        ]);
+      }
+    } else if (sale.paymentMethod === 'crediario' && sale.clientId) {
+      refundMethod = 'abatimento_crediario';
+      saveClients(
+        clients.map(c => {
+          if (c.id !== sale.clientId) return c;
+          const fin = getClientFinancials(c);
+          const newTotalDebt = Math.max(0, Number((fin.totalDebt - returnTotal).toFixed(2)));
+          const newRemaining = Math.max(0, Number((newTotalDebt - fin.totalPaid).toFixed(2)));
+          return {
+            ...c,
+            totalDebt: newTotalDebt,
+            currentDebt: newRemaining,
+            creditHistory: [
+              {
+                id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                type: 'payment',
+                amount: returnTotal,
+                description: `Abatimento por devolução (${sale.code}): ${data.reason.trim()}`,
+                saleId: sale.id,
+                createdAt: nowIso,
+              },
+              ...(c.creditHistory || []),
+            ],
+            updatedAt: nowIso,
+          };
+        })
+      );
+    }
+
+    const saleReturn: SaleReturn = {
+      id: `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tenantId: currentTenant.id,
+      saleId: sale.id,
+      saleCode: sale.code,
+      type: data.resolution === 'exchange_credit' ? 'exchange_credit' : 'return',
+      items: validReturned,
+      totalAmount: returnTotal,
+      reason: data.reason.trim(),
+      refundMethod,
+      cashRegisterId: targetRegisterId,
+      adjustedOnOpenRegister,
+      clientId: sale.clientId,
+      userId: currentUser.id,
+      userName: currentUser.fullName || 'Operador',
+      createdAt: nowIso,
+    };
+    saveReturns([saleReturn, ...saleReturns]);
+
+    // Update sale returned quantities & status
+    const nextReturnedQty: Record<string, number> = { ...prevReturnedMap };
+    for (const r of validReturned) {
+      nextReturnedQty[r.productId] = Number(nextReturnedQty[r.productId] || 0) + r.quantity;
+    }
+    const allReturned = sale.items.every(i => Number(nextReturnedQty[i.productId] || 0) >= i.quantity);
+    const nextReturnedTotal = Number(
+      Math.min(sale.total, Number(sale.returnedTotal || 0) + returnTotal).toFixed(2)
+    );
+
+    saveSales(
+      sales.map(s =>
+        s.id === sale.id
+          ? {
+              ...s,
+              status: allReturned ? 'returned' : 'partially_returned',
+              returnedQuantities: nextReturnedQty,
+              returnedTotal: nextReturnedTotal,
+            }
+          : s
+      )
+    );
+
+    appendAudit('sale_return', 'sale', sale.id, {
+      code: sale.code,
+      amount: returnTotal,
+      resolution: data.resolution,
+      items: validReturned.map(i => `${i.quantity}x ${i.productName}`).join(', '),
+      reason: data.reason.trim(),
+      adjustedOnOpenRegister,
+    });
+
+    return { success: true, saleReturn };
+  };
+
+  // Metrics (net of canceled and returned amounts)
   const todayStr = new Date().toISOString().split('T')[0];
-  const todaySales = sales.filter(s => s.createdAt.startsWith(todayStr) && s.status === 'completed');
-  const todayRevenue = todaySales.reduce((acc, s) => acc + s.total, 0);
+  const validSales = sales.filter(s => s.status !== 'canceled');
+  const todaySales = validSales.filter(s => s.createdAt.startsWith(todayStr));
+  const todayRevenue = todaySales.reduce(
+    (acc, s) => acc + Math.max(0, s.total - Number(s.returnedTotal || 0)),
+    0
+  );
   const todaySalesCount = todaySales.length;
 
   const currentMonthStr = todayStr.substring(0, 7);
-  const monthSales = sales.filter(s => s.createdAt.startsWith(currentMonthStr) && s.status === 'completed');
-  const monthRevenue = monthSales.reduce((acc, s) => acc + s.total, 0);
+  const monthSales = validSales.filter(s => s.createdAt.startsWith(currentMonthStr));
+  const monthRevenue = monthSales.reduce(
+    (acc, s) => acc + Math.max(0, s.total - Number(s.returnedTotal || 0)),
+    0
+  );
 
   const lowStockCount = products.filter(p => p.currentStock <= p.minStock).length;
   const totalReceivables = clients.reduce((acc, c) => acc + c.currentDebt, 0);
 
-  const totalStockCost = products.reduce((acc, p) => acc + (p.costPrice * p.currentStock), 0);
-  const totalStockRetail = products.reduce((acc, p) => acc + (p.salePrice * p.currentStock), 0);
+  const totalStockCost = products.reduce((acc, p) => acc + p.costPrice * p.currentStock, 0);
+  const totalStockRetail = products.reduce((acc, p) => acc + p.salePrice * p.currentStock, 0);
 
   return (
-    <RetailDataContext.Provider value={{
-      products,
-      clients,
-      sales,
-      isLoading,
-      addProduct,
-      updateProduct,
-      deleteProduct,
-      adjustStock,
-      addClient,
-      updateClient,
-      deleteClient,
-      recordClientPayment,
-      addClientDebt,
-      createSale,
-      metrics: {
-        todaySalesCount,
-        todayRevenue,
-        monthRevenue,
-        lowStockCount,
-        totalReceivables,
-        totalStockCost,
-        totalStockRetail,
-      },
-    }}>
+    <RetailDataContext.Provider
+      value={{
+        products,
+        clients,
+        sales,
+        cashRegisters,
+        cashMovements,
+        saleReturns,
+        auditLogs,
+        isLoading,
+        currentOpenRegister,
+        canManageAllRegisters,
+        getRegisterSummary,
+        openCashRegister,
+        addCashMovement,
+        closeCashRegister,
+        reopenCashRegister,
+        addProduct,
+        updateProduct,
+        deleteProduct,
+        adjustStock,
+        addClient,
+        updateClient,
+        deleteClient,
+        recordClientPayment,
+        addClientDebt,
+        createSale,
+        cancelSale,
+        processSaleReturn,
+        metrics: {
+          todaySalesCount,
+          todayRevenue,
+          monthRevenue,
+          lowStockCount,
+          totalReceivables,
+          totalStockCost,
+          totalStockRetail,
+        },
+      }}
+    >
       {children}
     </RetailDataContext.Provider>
   );

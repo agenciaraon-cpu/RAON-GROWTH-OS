@@ -3,7 +3,7 @@ import {
   ShoppingCart, Search, Plus, Minus, 
   CreditCard, DollarSign, QrCode, CheckCircle2, 
   User, Receipt, ArrowRight, Printer, AlertCircle, X, 
-  UserPlus, Cake, Phone, Check, UserCheck
+  UserPlus, Cake, Phone, Check, UserCheck, Wallet, Lock, Sparkles
 } from 'lucide-react';
 import { useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
@@ -16,12 +16,37 @@ import {
 } from '../../lib/birthdays';
 import { formatCurrencyBRL } from '../../lib/adminHelpers';
 
+function parseBRDecimal(raw: string): number {
+  const cleaned = raw.trim().replace(/\s/g, '').replace(/[R$]/g, '');
+  if (!cleaned) return 0;
+  // If both comma and dot exist, assume pt-BR thousands dot + decimal comma
+  const normalized = cleaned.includes(',')
+    ? cleaned.replace(/\./g, '').replace(',', '.')
+    : cleaned;
+  const num = Number(normalized);
+  return Number.isFinite(num) ? Math.max(0, num) : 0;
+}
+
+function formatBRDecimalInput(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
+  return safe.toFixed(2).replace('.', ',');
+}
+
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  dinheiro: 'Dinheiro',
+  pix: 'PIX',
+  cartao_credito: 'Cartão de Crédito',
+  cartao_debito: 'Cartão de Débito',
+  crediario: 'Crediário / Fiado',
+  credito_cliente: 'Crédito de Troca',
+};
+
 interface PosViewProps {
   onNavigate?: (route: AppNavigationRoute) => void;
 }
 
 export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
-  const { products, clients, createSale, addClient } = useRetailData();
+  const { products, clients, createSale, addClient, currentOpenRegister, openCashRegister } = useRetailData();
   const { currentTenant, currentUser } = useAuth();
 
   // Search & Filters
@@ -48,6 +73,16 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('dinheiro');
   const [crediarioDueDate, setCrediarioDueDate] = useState<string>('');
   const [amountPaid, setAmountPaid] = useState<string>('');
+
+  // Store credit (Crédito de Troca)
+  const [useStoreCredit, setUseStoreCredit] = useState<boolean>(false);
+  const [storeCreditAmountInput, setStoreCreditAmountInput] = useState<string>('');
+
+  // Cash Register opening modal
+  const [isOpenRegisterModalOpen, setIsOpenRegisterModalOpen] = useState<boolean>(false);
+  const [initialFloatInput, setInitialFloatInput] = useState<string>('0,00');
+  const [registerOpenError, setRegisterOpenError] = useState<string | null>(null);
+  const [isOpeningRegister, setIsOpeningRegister] = useState<boolean>(false);
 
   // UI state
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
@@ -145,23 +180,64 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
     setCart([]);
     setDiscount(0);
     setAmountPaid('');
+    setUseStoreCredit(false);
+    setStoreCreditAmountInput('');
     setCartError(null);
   };
 
   // Totals
   const subtotal = cart.reduce((acc, i) => acc + i.subtotal, 0);
-  const total = Math.max(0, subtotal - discount);
+  const total = Math.max(0, Number((subtotal - discount).toFixed(2)));
   const selectedClient = clients.find(c => c.id === selectedClientId);
+  const availableClientCredit =
+    !isAnonymousSale && selectedClient
+      ? Math.max(0, Number(selectedClient.storeCreditBalance ?? 0) || 0)
+      : 0;
+  const maxApplicableCredit = Math.min(availableClientCredit, total);
+
+  const appliedStoreCredit = useMemo(() => {
+    if (isAnonymousSale || !selectedClient || availableClientCredit <= 0 || total <= 0) {
+      return 0;
+    }
+    if (paymentMethod === 'credito_cliente') {
+      return Number(maxApplicableCredit.toFixed(2));
+    }
+    if (!useStoreCredit) return 0;
+    const requested = parseBRDecimal(storeCreditAmountInput);
+    return Number(Math.min(requested, maxApplicableCredit).toFixed(2));
+  }, [isAnonymousSale, selectedClient, availableClientCredit, total, paymentMethod, useStoreCredit, storeCreditAmountInput, maxApplicableCredit]);
+
+  const netTotal = Math.max(0, Number((total - appliedStoreCredit).toFixed(2)));
+  const paidNum = amountPaid ? parseBRDecimal(amountPaid) : 0;
+
+  const handleOpenCashRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegisterOpenError(null);
+    const amount = parseBRDecimal(initialFloatInput);
+    setIsOpeningRegister(true);
+    const res = await openCashRegister(amount);
+    setIsOpeningRegister(false);
+    if (res.success) {
+      setIsOpenRegisterModalOpen(false);
+      setInitialFloatInput('0,00');
+      setCartError(null);
+      setErrorMessage(null);
+    } else {
+      setRegisterOpenError(res.error || 'Não foi possível abrir o caixa.');
+    }
+  };
 
   const handleSelectAnonymousClient = () => {
     setSelectedClientId('');
     setIsAnonymousSale(true);
     setCrediarioDueDate('');
+    setUseStoreCredit(false);
+    setStoreCreditAmountInput('');
     setCartError(null);
-    if (paymentMethod === 'crediario') {
+    if (paymentMethod === 'crediario' || paymentMethod === 'credito_cliente') {
       setPaymentMethod('dinheiro');
     }
-    if (cart.length > 0) {
+    if (cart.length > 0 && currentOpenRegister) {
       setIsCheckoutModalOpen(true);
     }
   };
@@ -171,8 +247,13 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
     setIsAnonymousSale(false);
     const chosen = clients.find(c => c.id === clientId);
     setCrediarioDueDate(chosen?.paymentDueDate || '');
+    setUseStoreCredit(false);
+    setStoreCreditAmountInput('');
+    if (paymentMethod === 'credito_cliente') {
+      setPaymentMethod('dinheiro');
+    }
     setCartError(null);
-    if (cart.length > 0) {
+    if (cart.length > 0 && currentOpenRegister) {
       setIsCheckoutModalOpen(true);
     }
   };
@@ -180,6 +261,12 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
   const handleOpenCheckout = () => {
     setCartError(null);
     setErrorMessage(null);
+
+    if (!currentOpenRegister) {
+      setIsOpenRegisterModalOpen(true);
+      setCartError('Abra o caixa com o fundo de troco antes de finalizar vendas.');
+      return;
+    }
 
     if (cart.length === 0) {
       setCartError('Adicione pelo menos um item ao carrinho antes de ir para o pagamento.');
@@ -191,7 +278,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       return;
     }
 
-    if (isAnonymousSale && paymentMethod === 'crediario') {
+    if (isAnonymousSale && (paymentMethod === 'crediario' || paymentMethod === 'credito_cliente')) {
       setPaymentMethod('dinheiro');
     }
 
@@ -200,6 +287,13 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
 
   const handleFinishSale = async () => {
     setErrorMessage(null);
+
+    if (!currentOpenRegister) {
+      setIsCheckoutModalOpen(false);
+      setIsOpenRegisterModalOpen(true);
+      return;
+    }
+
     if (cart.length === 0) {
       setErrorMessage('O carrinho está vazio.');
       return;
@@ -210,22 +304,30 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       return;
     }
 
-    if (isAnonymousSale && paymentMethod === 'crediario') {
-      setErrorMessage('Crediário / Fiado está disponível apenas para cliente cadastrado.');
+    if (isAnonymousSale && (paymentMethod === 'crediario' || paymentMethod === 'credito_cliente')) {
+      setErrorMessage('Esta forma de pagamento está disponível apenas para cliente cadastrado.');
+      return;
+    }
+
+    const effectiveMethod: PaymentMethod =
+      appliedStoreCredit >= total && total > 0 ? 'credito_cliente' : paymentMethod;
+
+    if (effectiveMethod === 'credito_cliente' && availableClientCredit < total) {
+      setErrorMessage('O crédito de troca disponível não cobre o valor total. Marque "Abater crédito de troca" e escolha outra forma para o restante.');
       return;
     }
 
     setIsSubmitting(true);
-    const paidNum = amountPaid ? parseFloat(amountPaid) : undefined;
 
     const res = await createSale({
       clientId: isAnonymousSale ? undefined : selectedClient?.id,
       clientName: isAnonymousSale ? 'Cliente Avulso' : selectedClient?.name || 'Cliente Avulso',
       items: cart,
       discount,
-      paymentMethod,
-      paymentDueDate: paymentMethod === 'crediario' ? (crediarioDueDate || undefined) : undefined,
-      amountPaid: paidNum,
+      storeCreditUsed: appliedStoreCredit > 0 ? appliedStoreCredit : undefined,
+      paymentMethod: effectiveMethod,
+      paymentDueDate: effectiveMethod === 'crediario' ? (crediarioDueDate || undefined) : undefined,
+      amountPaid: effectiveMethod === 'dinheiro' && amountPaid ? paidNum : undefined,
     });
     setIsSubmitting(false);
 
@@ -237,6 +339,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
       setIsAnonymousSale(false);
       setCrediarioDueDate('');
       setClientSearch('');
+      setPaymentMethod('dinheiro');
     } else {
       setErrorMessage(res.error || 'Erro ao processar venda.');
     }
@@ -302,6 +405,75 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
           </div>
         </div>
       </div>
+
+      {/* Cash Register Status Bar */}
+      {currentOpenRegister ? (
+        <div className="p-3.5 sm:px-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-2 flex-wrap">
+                <span>Caixa Aberto • {currentOpenRegister.code}</span>
+                <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15">
+                  Fundo: {formatCurrencyBRL(currentOpenRegister.initialAmount)}
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                Aberto por {currentOpenRegister.openedByName} em {new Date(currentOpenRegister.openedAt).toLocaleString('pt-BR')}
+              </p>
+            </div>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('cash_register')}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-emerald-500/30 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer shrink-0"
+            >
+              Controle de Caixa
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="p-4 sm:px-5 rounded-2xl bg-amber-500/10 border border-amber-500/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-amber-800 dark:text-amber-300">
+                Caixa Fechado — Abertura obrigatória para vender no PDV
+              </p>
+              <p className="text-[11px] text-amber-700/90 dark:text-amber-200/80">
+                Informe o valor inicial em dinheiro (fundo de troco) para liberar o registro de vendas.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('cash_register')}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-amber-500 transition cursor-pointer"
+              >
+                Histórico
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setRegisterOpenError(null);
+                setIsOpenRegisterModalOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Abrir Caixa</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main PDV Area: Products Grid + Cart Side Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -500,6 +672,12 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                         {formatBirthDateBR(selectedClient.birthDate)}
                       </span>
                     )}
+                    {availableClientCredit > 0 && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 font-bold">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        Crédito: {formatCurrencyBRL(availableClientCredit)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
@@ -606,6 +784,11 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {Number(c.storeCreditBalance || 0) > 0 && (
+                              <span className="text-[9px] font-mono font-bold text-sky-600 dark:text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded">
+                                Créd: {formatCurrencyBRL(Number(c.storeCreditBalance || 0))}
+                              </span>
+                            )}
                             {c.currentDebt > 0 && (
                               <span className="text-[9px] font-mono font-bold text-amber-500">
                                 Déb: {formatCurrencyBRL(c.currentDebt)}
@@ -718,12 +901,25 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
 
           {/* Checkout Button */}
           <button
-            disabled={cart.length === 0}
-            onClick={handleOpenCheckout}
-            className="w-full py-3.5 rounded-2xl bg-app-gradient hover:opacity-95 text-white font-extrabold text-sm transition shadow-lg shadow-app-glow flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            disabled={cart.length === 0 && Boolean(currentOpenRegister)}
+            onClick={currentOpenRegister ? handleOpenCheckout : () => setIsOpenRegisterModalOpen(true)}
+            className={`w-full py-3.5 rounded-2xl text-white font-extrabold text-sm transition shadow-lg flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              currentOpenRegister
+                ? 'bg-app-gradient hover:opacity-95 shadow-app-glow'
+                : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
+            }`}
           >
-            <span>Ir para Pagamento</span>
-            <ArrowRight className="w-4 h-4" />
+            {currentOpenRegister ? (
+              <>
+                <span>Ir para Pagamento</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            ) : (
+              <>
+                <Lock className="w-4 h-4" />
+                <span>Abrir Caixa para Vender</span>
+              </>
+            )}
           </button>
         </div>
       </div>
@@ -791,10 +987,76 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
               </button>
             </div>
 
+            {/* Store Credit (Crédito de Troca) Box */}
+            {!isAnonymousSale && selectedClient && availableClientCredit > 0 && (
+              <div className="p-3.5 rounded-2xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-sky-700 dark:text-sky-300">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>Crédito de Troca disponível</span>
+                  </div>
+                  <span className="font-mono text-xs font-black text-sky-700 dark:text-sky-300">
+                    {formatCurrencyBRL(availableClientCredit)}
+                  </span>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useStoreCredit || paymentMethod === 'credito_cliente'}
+                    disabled={paymentMethod === 'credito_cliente'}
+                    onChange={e => {
+                      const checked = e.target.checked;
+                      setUseStoreCredit(checked);
+                      if (checked && !storeCreditAmountInput) {
+                        setStoreCreditAmountInput(formatBRDecimalInput(maxApplicableCredit));
+                      }
+                      if (!checked) {
+                        setStoreCreditAmountInput('');
+                      }
+                    }}
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>Abater crédito de troca nesta venda</span>
+                </label>
+
+                {useStoreCredit && paymentMethod !== 'credito_cliente' && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      value={storeCreditAmountInput}
+                      onChange={e => setStoreCreditAmountInput(e.target.value)}
+                      className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-sky-500/40 text-xs font-mono font-bold text-slate-900 dark:text-white outline-hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setStoreCreditAmountInput(formatBRDecimalInput(maxApplicableCredit))}
+                      className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      Usar máximo
+                    </button>
+                  </div>
+                )}
+
+                {appliedStoreCredit > 0 && (
+                  <div className="pt-2 border-t border-sky-500/20 flex items-center justify-between text-xs font-bold">
+                    <span className="text-sky-800 dark:text-sky-200">Restante a pagar:</span>
+                    <span className="font-mono text-sm font-black text-slate-900 dark:text-white">
+                      {formatCurrencyBRL(netTotal)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Payment Method Selector */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                Selecione a Forma de Pagamento:
+                {appliedStoreCredit >= total && total > 0
+                  ? 'Total coberto pelo Crédito de Troca:'
+                  : 'Selecione a Forma de Pagamento:'}
               </label>
 
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -804,23 +1066,34 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                   { id: 'cartao_credito', label: 'Cartão de Crédito', icon: CreditCard },
                   { id: 'cartao_debito', label: 'Cartão de Débito', icon: CreditCard },
                   { id: 'crediario', label: 'Crediário / Fiado', icon: Receipt },
+                  ...(availableClientCredit >= total && total > 0
+                    ? [{ id: 'credito_cliente', label: 'Crédito de Troca', icon: Sparkles }]
+                    : []),
                 ].map(opt => {
                   const Icon = opt.icon;
-                  const isSelected = paymentMethod === opt.id;
+                  const isSelected =
+                    appliedStoreCredit >= total && total > 0
+                      ? opt.id === 'credito_cliente'
+                      : paymentMethod === opt.id;
                   const isDisabledForAnonymous = isAnonymousSale && opt.id === 'crediario';
+                  const isCoveredByCredit =
+                    appliedStoreCredit >= total && total > 0 && opt.id !== 'credito_cliente';
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={isDisabledForAnonymous}
-                      onClick={() => !isDisabledForAnonymous && setPaymentMethod(opt.id as PaymentMethod)}
+                      disabled={isDisabledForAnonymous || isCoveredByCredit}
+                      onClick={() => {
+                        if (isDisabledForAnonymous || isCoveredByCredit) return;
+                        setPaymentMethod(opt.id as PaymentMethod);
+                      }}
                       title={
                         isDisabledForAnonymous
                           ? 'Crediário / Fiado exige selecionar um cliente cadastrado'
                           : undefined
                       }
                       className={`p-3 rounded-xl border font-bold flex items-center gap-2 transition ${
-                        isDisabledForAnonymous
+                        isDisabledForAnonymous || isCoveredByCredit
                           ? 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 opacity-50 cursor-not-allowed'
                           : isSelected
                           ? 'bg-app-primary text-white border-app-primary shadow-xs cursor-pointer'
@@ -838,24 +1111,24 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             </div>
 
             {/* If Dinheiro: calculate change */}
-            {paymentMethod === 'dinheiro' && (
+            {paymentMethod === 'dinheiro' && netTotal > 0 && (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 space-y-2">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Valor recebido do cliente (R$):
+                  Valor recebido em dinheiro (R$):
                 </label>
                 <input
-                  type="number"
-                  step="0.5"
+                  type="text"
+                  inputMode="decimal"
                   placeholder="Ex: 100,00"
                   value={amountPaid}
                   onChange={e => setAmountPaid(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 text-sm font-mono font-bold"
                 />
-                {parseFloat(amountPaid) > total && (
+                {paidNum > netTotal && (
                   <div className="text-xs text-emerald-600 font-bold flex items-center justify-between pt-1">
                     <span>Troco a devolver:</span>
                     <span className="text-sm font-mono font-black">
-                      {formatCurrencyBRL(parseFloat(amountPaid) - total)}
+                      {formatCurrencyBRL(paidNum - netTotal)}
                     </span>
                   </div>
                 )}
@@ -863,12 +1136,12 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
             )}
 
             {/* If Crediario */}
-            {paymentMethod === 'crediario' && selectedClient && (
+            {paymentMethod === 'crediario' && netTotal > 0 && selectedClient && (
               <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs space-y-2.5">
                 <div>
                   <p className="font-bold">Venda a Prazo no Crediário da Loja:</p>
                   <p>
-                    O valor de <strong>{formatCurrencyBRL(total)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient.name}</strong> e ao painel individual dele.
+                    O valor de <strong>{formatCurrencyBRL(netTotal)}</strong> será adicionado automaticamente ao saldo devedor do cliente <strong>{selectedClient.name}</strong> e ao painel individual dele.
                   </p>
                 </div>
                 <div>
@@ -1049,9 +1322,17 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                   <span>TOTAL:</span>
                   <span>{formatCurrencyBRL(completedSale.total)}</span>
                 </div>
+                {Number(completedSale.storeCreditUsed || 0) > 0 && (
+                  <div className="flex justify-between text-[10px] text-sky-600 dark:text-sky-400 font-bold">
+                    <span>Crédito de troca:</span>
+                    <span>-{formatCurrencyBRL(Number(completedSale.storeCreditUsed || 0))}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-[10px] text-slate-400">
                   <span>Forma:</span>
-                  <span className="uppercase">{completedSale.paymentMethod}</span>
+                  <span className="uppercase">
+                    {PAYMENT_LABELS[completedSale.paymentMethod] || completedSale.paymentMethod}
+                  </span>
                 </div>
                 {completedSale.change && completedSale.change > 0 && (
                   <div className="flex justify-between text-[10px] text-emerald-500 font-bold">
@@ -1082,6 +1363,81 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 <span>Nova Venda</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Open Cash Register */}
+      {isOpenRegisterModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-md bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-emerald-500" />
+                <span>Abrir Caixa do PDV</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsOpenRegisterModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+              <p className="text-slate-600 dark:text-slate-300">
+                Operador: <strong>{currentUser?.fullName || 'Usuário'}</strong>
+              </p>
+              <p className="text-slate-500 font-mono text-[11px]">
+                Data/hora: {new Date().toLocaleString('pt-BR')}
+              </p>
+            </div>
+
+            {registerOpenError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{registerOpenError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleOpenCashRegister} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Valor inicial em dinheiro (fundo de troco) — R$
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={initialFloatInput}
+                  onChange={e => setInitialFloatInput(e.target.value)}
+                  placeholder="0,00"
+                  className="w-full px-4 py-3 rounded-2xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-lg font-mono font-black text-slate-900 dark:text-white outline-hidden focus:border-emerald-500"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Informe 0,00 se iniciar o caixa sem fundo de troco.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsOpenRegisterModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isOpeningRegister}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isOpeningRegister ? 'Abrindo...' : 'Confirmar Abertura'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

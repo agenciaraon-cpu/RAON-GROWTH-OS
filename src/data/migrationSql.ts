@@ -292,9 +292,10 @@ CREATE POLICY "Planos visíveis para todos" ON public.plans FOR SELECT USING (ac
 -- 16. Dados Iniciais
 INSERT INTO public.roles (code, name, description) VALUES
     ('owner', 'Proprietário', 'Acesso irrestrito a todas as funções, financeiro e equipe da empresa.'),
-    ('manager', 'Gerente', 'Gestão operacional, supervisão de vendas, estoque e equipe.'),
-    ('cashier', 'Operador de Caixa', 'Acesso ao PDV, abertura/fechamento de caixa e registro de recebimentos.'),
-    ('sales', 'Vendedor', 'Acesso a vendas, catálogo de produtos, orçamentos e clientes.'),
+    ('admin', 'Administrador', 'Acesso quase total à loja (abaixo do Proprietário), sem exclusão da loja ou transferência de propriedade.'),
+    ('manager', 'Gerente', 'Gestão operacional, supervisão de vendas, estoque, caixas e equipe.'),
+    ('cashier', 'Operador de Caixa', 'Acesso ao PDV, abertura/fechamento do próprio caixa e registro de recebimentos.'),
+    ('sales', 'Vendedor', 'Acesso a vendas, abertura/fechamento do próprio caixa, catálogo de produtos e clientes.'),
     ('stock', 'Estoquista', 'Gestão de entradas, saídas, conferência e inventário físico.'),
     ('financial', 'Financeiro', 'Contas a pagar, contas a receber, fluxo de caixa e relatórios fiscais.')
 ON CONFLICT (code) DO NOTHING;
@@ -302,4 +303,184 @@ ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.plans (slug, name, price, billing_interval, limits, features, active) VALUES
     ('plano_fixo_varejou', 'Plano Varejou Mensal', 29.90, 'monthly', '{"max_users": 999, "max_products": 99999}', '["pdv", "estoque", "vendas", "crediario", "financeiro", "catalogo", "equipe", "todas_as_features"]', true)
 ON CONFLICT (slug) DO UPDATE SET price = 29.90, name = 'Plano Varejou Mensal';
+
+-- ==============================================================================
+-- 17. Módulo de Caixa, Cancelamento/Devolução, Troca com Crédito e Auditoria
+-- (Migration aditiva e idempotente — não apaga dados existentes)
+-- ==============================================================================
+
+-- 17.1 Colunas novas em clientes e vendas (caso as tabelas já existam no Supabase)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'clients') THEN
+    ALTER TABLE public.clients
+      ADD COLUMN IF NOT EXISTS store_credit_balance NUMERIC(12,2) NOT NULL DEFAULT 0;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'sales') THEN
+    ALTER TABLE public.sales
+      ADD COLUMN IF NOT EXISTS cash_register_id UUID NULL,
+      ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'completed',
+      ADD COLUMN IF NOT EXISTS cancel_reason TEXT NULL,
+      ADD COLUMN IF NOT EXISTS canceled_at TIMESTAMPTZ NULL,
+      ADD COLUMN IF NOT EXISTS canceled_by UUID NULL,
+      ADD COLUMN IF NOT EXISTS store_credit_used NUMERIC(12,2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS returned_total NUMERIC(12,2) NOT NULL DEFAULT 0;
+  END IF;
+END $$;
+
+-- 17.2 Tabela: cash_registers (Aberturas e fechamentos de caixa por loja)
+CREATE TABLE IF NOT EXISTS public.cash_registers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  opened_by_user_id UUID NOT NULL,
+  opened_by_name TEXT NOT NULL,
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  initial_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  closed_by_user_id UUID NULL,
+  closed_by_name TEXT NULL,
+  closed_at TIMESTAMPTZ NULL,
+  expected_cash NUMERIC(12,2) NULL,
+  counted_amount NUMERIC(12,2) NULL,
+  difference NUMERIC(12,2) NULL,
+  closing_notes TEXT NULL,
+  totals_by_payment JSONB NOT NULL DEFAULT '{}'::jsonb,
+  reopened_by_name TEXT NULL,
+  reopened_at TIMESTAMPTZ NULL,
+  reopen_reason TEXT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cash_registers_tenant_status
+  ON public.cash_registers(tenant_id, status, opened_at DESC);
+
+-- 17.3 Tabela: cash_movements (Abertura, vendas dinheiro, suprimento, sangria, estorno/ajuste)
+CREATE TABLE IF NOT EXISTS public.cash_movements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  cash_register_id UUID NOT NULL REFERENCES public.cash_registers(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('opening', 'sale_cash', 'suprimento', 'sangria', 'refund_cash', 'adjustment_refund', 'closing', 'reopen')),
+  amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL,
+  sale_id TEXT NULL,
+  sale_code TEXT NULL,
+  user_id UUID NOT NULL,
+  user_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cash_movements_register
+  ON public.cash_movements(cash_register_id, created_at DESC);
+
+-- 17.4 Tabela: sale_returns (Cancelamentos, devoluções e trocas)
+CREATE TABLE IF NOT EXISTS public.sale_returns (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  sale_id TEXT NOT NULL,
+  sale_code TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('return', 'exchange_credit', 'cancel')),
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL,
+  refund_method TEXT NOT NULL CHECK (refund_method IN ('dinheiro', 'credito_cliente', 'abatimento_crediario', 'estorno_outro')),
+  cash_register_id UUID NULL REFERENCES public.cash_registers(id) ON DELETE SET NULL,
+  adjusted_on_open_register BOOLEAN NOT NULL DEFAULT false,
+  client_id TEXT NULL,
+  user_id UUID NULL,
+  user_name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sale_returns_tenant
+  ON public.sale_returns(tenant_id, created_at DESC);
+
+-- 17.5 Tabela: client_credits (Extrato de crédito de troca dos clientes)
+CREATE TABLE IF NOT EXISTS public.client_credits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('issue', 'use')),
+  amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  description TEXT NOT NULL,
+  sale_id TEXT NULL,
+  return_id UUID NULL REFERENCES public.sale_returns(id) ON DELETE SET NULL,
+  user_name TEXT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_credits_tenant_client
+  ON public.client_credits(tenant_id, client_id, created_at DESC);
+
+-- 17.6 RLS por loja (tenant_id)
+ALTER TABLE public.cash_registers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cash_movements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sale_returns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.client_credits ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Leitura de caixas por permissão" ON public.cash_registers;
+CREATE POLICY "Leitura de caixas por permissão" ON public.cash_registers FOR SELECT USING (
+  public.is_tenant_member(tenant_id) AND (
+    opened_by_user_id = auth.uid()
+    OR public.has_role(tenant_id, 'owner')
+    OR public.has_role(tenant_id, 'admin')
+    OR public.has_role(tenant_id, 'manager')
+  )
+);
+
+DROP POLICY IF EXISTS "Abertura de caixa por membro ativo" ON public.cash_registers;
+CREATE POLICY "Abertura de caixa por membro ativo" ON public.cash_registers FOR INSERT
+  WITH CHECK (public.is_tenant_member(tenant_id) AND opened_by_user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Fechamento ou reabertura de caixa" ON public.cash_registers;
+CREATE POLICY "Fechamento ou reabertura de caixa" ON public.cash_registers FOR UPDATE USING (
+  public.is_tenant_member(tenant_id) AND (
+    (status = 'open' AND opened_by_user_id = auth.uid())
+    OR public.has_role(tenant_id, 'owner')
+    OR public.has_role(tenant_id, 'admin')
+    OR public.has_role(tenant_id, 'manager')
+  )
+);
+
+DROP POLICY IF EXISTS "Membros podem ver movimentações de caixa permitidas" ON public.cash_movements;
+CREATE POLICY "Membros podem ver movimentações de caixa permitidas" ON public.cash_movements FOR SELECT USING (
+  public.is_tenant_member(tenant_id) AND (
+    user_id = auth.uid()
+    OR public.has_role(tenant_id, 'owner')
+    OR public.has_role(tenant_id, 'admin')
+    OR public.has_role(tenant_id, 'manager')
+  )
+);
+
+DROP POLICY IF EXISTS "Membros podem inserir movimentações no próprio caixa ou gerência" ON public.cash_movements;
+CREATE POLICY "Membros podem inserir movimentações no próprio caixa ou gerência" ON public.cash_movements FOR INSERT
+  WITH CHECK (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Membros podem ver devoluções da loja" ON public.sale_returns;
+CREATE POLICY "Membros podem ver devoluções da loja" ON public.sale_returns FOR SELECT
+  USING (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Membros podem registrar devoluções na loja" ON public.sale_returns;
+CREATE POLICY "Membros podem registrar devoluções na loja" ON public.sale_returns FOR INSERT
+  WITH CHECK (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Membros podem ver créditos de cliente da loja" ON public.client_credits;
+CREATE POLICY "Membros podem ver créditos de cliente da loja" ON public.client_credits FOR SELECT
+  USING (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Membros podem lançar créditos de cliente da loja" ON public.client_credits;
+CREATE POLICY "Membros podem lançar créditos de cliente da loja" ON public.client_credits FOR INSERT
+  WITH CHECK (public.is_tenant_member(tenant_id));
+
+DROP POLICY IF EXISTS "Proprietários podem ler auditoria do tenant" ON public.audit_logs;
+CREATE POLICY "Gestores podem ler auditoria do tenant" ON public.audit_logs FOR SELECT USING (
+  public.has_role(tenant_id, 'owner')
+  OR public.has_role(tenant_id, 'admin')
+  OR public.has_role(tenant_id, 'manager')
+);
+
+DROP POLICY IF EXISTS "Membros podem gravar auditoria do tenant" ON public.audit_logs;
+CREATE POLICY "Membros podem gravar auditoria do tenant" ON public.audit_logs FOR INSERT
+  WITH CHECK (public.is_tenant_member(tenant_id));
 `;

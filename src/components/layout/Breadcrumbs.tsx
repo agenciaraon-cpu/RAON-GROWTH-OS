@@ -11,6 +11,7 @@ interface BreadcrumbsProps {
 const ROUTE_LABELS: Record<AppNavigationRoute, string> = {
   overview: 'Visão Geral',
   pos: 'Frente de Caixa / PDV',
+  cash_register: 'Controle de Caixa',
   sales: 'Vendas',
   products: 'Produtos',
   stock: 'Estoque',

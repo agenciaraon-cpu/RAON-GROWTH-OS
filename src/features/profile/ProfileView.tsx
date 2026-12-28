@@ -227,6 +227,8 @@ export const ProfileView: React.FC = () => {
             Perfil:{' '}
             {currentMemberRole === 'owner'
               ? 'Proprietário'
+              : currentMemberRole === 'admin'
+              ? 'Administrador'
               : currentMemberRole === 'manager'
               ? 'Gerente'
               : currentMemberRole === 'cashier'

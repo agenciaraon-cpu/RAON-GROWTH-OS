@@ -44,7 +44,15 @@ export const AdminFinanceView: React.FC = () => {
   const [customOwnerName, setCustomOwnerName] = useState('');
   const [customStoreName, setCustomStoreName] = useState('');
   const [type, setType] = useState<AdminFinancialType>('payment');
-  const [amount, setAmount] = useState(String(adminSettings.defaultMonthlyFee || DEFAULT_MONTHLY_FEE));
+  const formatFeeBR = (val: number) => (Number.isFinite(val) ? val : DEFAULT_MONTHLY_FEE).toFixed(2).replace('.', ',');
+  const parseFeeBR = (raw: string) => {
+    const clean = raw.replace(/[^\d.,]/g, '').trim();
+    if (!clean) return 0;
+    const norm = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean;
+    const num = Number(norm);
+    return Number.isFinite(num) ? Math.max(0, num) : 0;
+  };
+  const [amount, setAmount] = useState(formatFeeBR(adminSettings.defaultMonthlyFee || DEFAULT_MONTHLY_FEE));
   const [method, setMethod] = useState<AdminFinancialMethod>('pix');
   const [status, setStatus] = useState<AdminFinancialStatus>('paid');
   const [referenceDate, setReferenceDate] = useState(getTodayYMD());
@@ -126,7 +134,7 @@ export const AdminFinanceView: React.FC = () => {
       storeName,
       ownerEmail,
       type,
-      amount: Math.max(0, Number(amount.replace(',', '.')) || 0),
+      amount: parseFeeBR(amount),
       method,
       status,
       referenceDate: referenceDate || getTodayYMD(),
@@ -138,7 +146,7 @@ export const AdminFinanceView: React.FC = () => {
     setCustomOwnerName('');
     setCustomStoreName('');
     setNotes('');
-    setAmount(String(adminSettings.defaultMonthlyFee || DEFAULT_MONTHLY_FEE));
+    setAmount(formatFeeBR(adminSettings.defaultMonthlyFee || DEFAULT_MONTHLY_FEE));
   };
 
   return (
@@ -458,12 +466,13 @@ export const AdminFinanceView: React.FC = () => {
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Valor (R$)</label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="29,90"
                     required
                     value={amount}
-                    onChange={e => setAmount(e.target.value)}
+                    onChange={e => setAmount(e.target.value.replace(/[^\d.,]/g, ''))}
+                    onBlur={() => setAmount(formatFeeBR(parseFeeBR(amount)))}
                     className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono tabular-nums text-slate-900 dark:text-white outline-hidden"
                   />
                 </div>

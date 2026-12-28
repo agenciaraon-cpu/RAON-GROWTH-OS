@@ -12,12 +12,17 @@ type StaffRoleCode = Exclude<RoleCode, 'client'>;
 const ROLES_INFO: Record<StaffRoleCode, { name: string; desc: string; badgeColor: string }> = {
   owner: {
     name: 'Proprietário',
-    desc: 'Controle total da empresa, dados comerciais, finanças e convites de equipe.',
+    desc: 'Controle total da empresa, dados comerciais, finanças, exclusão da loja e convites de equipe.',
     badgeColor: 'bg-[#345CF3]/15 text-[#345CF3] border-[#345CF3]/30',
+  },
+  admin: {
+    name: 'Administrador',
+    desc: 'Acesso quase total (abaixo do Proprietário): equipe, configurações, caixas, vendas, financeiro e auditoria.',
+    badgeColor: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
   },
   manager: {
     name: 'Gerente',
-    desc: 'Supervisão de operações diárias, frente de caixa, relatórios e equipe.',
+    desc: 'Supervisão de operações diárias, caixas de outros usuários, reabertura, relatórios e equipe.',
     badgeColor: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
   },
   cashier: {
@@ -59,7 +64,7 @@ export const TeamManagementView: React.FC = () => {
     hasRole 
   } = useAuth();
 
-  const isAuthorized = hasRole(['owner', 'manager']);
+  const isAuthorized = hasRole(['owner', 'admin', 'manager']);
 
   // Modal State for Invite
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);

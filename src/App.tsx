@@ -35,6 +35,7 @@ import { BirthdaysView } from './features/clients/BirthdaysView';
 import { SalesHistoryView } from './features/sales/SalesHistoryView';
 import { ReceivablesView } from './features/receivables/ReceivablesView';
 import { CrediarioView } from './features/crediario/CrediarioView';
+import { CashRegisterView } from './features/cash/CashRegisterView';
 
 import { AppNavigationRoute } from './types';
 import {
@@ -170,6 +171,8 @@ function AppContent() {
         return <DashboardOverview onNavigate={setCurrentRoute} />;
       case 'pos':
         return <PosView onNavigate={setCurrentRoute} />;
+      case 'cash_register':
+        return <CashRegisterView />;
       case 'products':
         return <ProductsView />;
       case 'stock':

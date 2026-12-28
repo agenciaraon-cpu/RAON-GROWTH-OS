@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   CheckCircle2,
   User,
+  Sparkles,
 } from 'lucide-react';
 import { getClientFinancials, useRetailData } from '../../context/RetailDataContext';
 import { useAuth } from '../../context/AuthContext';
@@ -940,6 +941,18 @@ export const ClientsView: React.FC = () => {
                 </div>
               </div>
 
+              {fin.storeCreditBalance > 0 && (
+                <div className="px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-sky-700 dark:text-sky-300">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Crédito de Troca
+                  </span>
+                  <strong className="font-mono font-black text-sky-700 dark:text-sky-300">
+                    {formatCurrencyBRL(fin.storeCreditBalance)}
+                  </strong>
+                </div>
+              )}
+
               {/* Mobile Action Row */}
               <div className="flex items-center gap-2">
                 <button
@@ -1086,6 +1099,12 @@ export const ClientsView: React.FC = () => {
                           >
                             Abrir painel do cliente →
                           </button>
+                          {fin.storeCreditBalance > 0 && (
+                            <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-mono font-bold">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              Crédito: {formatCurrencyBRL(fin.storeCreditBalance)}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>

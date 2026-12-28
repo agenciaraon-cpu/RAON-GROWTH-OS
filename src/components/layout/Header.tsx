@@ -206,20 +206,20 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Copy Store Auto-registration Link (Quick Button - hidden for client role) */}
+        {/* Copy Store Auto-registration Link (Quick Button - hidden below 2xl to keep search wide) */}
         {currentMemberRole !== 'client' && (
           <button
             onClick={handleCopyStoreRegistrationLink}
             title="Copiar link para enviar ao cliente cadastrar a loja dele"
-            className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Link className="w-3.5 h-3.5 text-[#345CF3]" />
             <span>{copiedStoreLink ? 'Link Copiado!' : 'Link de Cadastro'}</span>
           </button>
         )}
 
-        {/* Search Field */}
-        <div className="relative flex-1 min-w-[210px] max-w-md hidden md:block">
+        {/* Search Field — nunca trunca o placeholder a partir de 1024px */}
+        <div className="relative flex-1 min-w-[235px] max-w-md hidden lg:block">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
           <input
             type="text"
@@ -233,19 +233,19 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right Controls: Database Status (SUPER ADMIN ONLY, never in Visão do Cliente), Theme, Notifications, Profile */}
       <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-        {/* Selo técnico Supabase: estritamente oculto para lojistas e na Visão do Cliente */}
-        {isPlatformAdmin && !isAdminPreviewingClient && currentUser?.isPlatformAdmin === true && (
+        {/* Selo técnico Supabase: bloqueio estrito por papel no código (nunca visível para lojista nem em Visão do Cliente) */}
+        {currentUser?.isPlatformAdmin === true && isPlatformAdmin === true && isAdminPreviewingClient === false && (
           <button
             onClick={onOpenSupabaseAssistant}
             title="Painel Técnico Supabase (visível apenas para o Super Admin fora da Visão do Cliente)"
-            className={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition border cursor-pointer min-h-[38px] ${
+            className={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition border cursor-pointer min-h-[38px] shrink-0 ${
               isSupabaseConfigured
                 ? 'bg-[#17B897]/10 text-[#17B897] border-[#17B897]/30 hover:bg-[#17B897]/20'
                 : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
             }`}
           >
             <Database className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">
+            <span className="hidden xl:inline whitespace-nowrap">
               {isSupabaseConfigured ? 'Supabase Conectado' : 'Supabase (Configurar)'}
             </span>
             <span className={`w-2 h-2 rounded-full ${isSupabaseConfigured ? 'bg-[#17B897]' : 'bg-amber-500'}`} />
@@ -359,13 +359,15 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
 
-            <div className="text-left hidden lg:block">
+            <div className="text-left hidden 2xl:block">
               <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block truncate max-w-[130px]">
                 {currentUser?.fullName || 'Usuário'}
               </span>
               <span className="text-[10px] font-semibold text-[#17B897] block uppercase tracking-wider">
                 {currentMemberRole === 'owner'
                   ? 'Proprietário'
+                  : currentMemberRole === 'admin'
+                  ? 'Administrador'
                   : currentMemberRole === 'manager'
                   ? 'Gerente'
                   : currentMemberRole === 'cashier'
@@ -380,7 +382,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
 
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden lg:block" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden 2xl:block" />
           </button>
 
           {/* User Menu Dropdown */}
@@ -397,6 +399,8 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#17B897]/15 text-[#17B897] border border-[#17B897]/30 uppercase">
                     {currentMemberRole === 'owner'
                       ? 'Proprietário'
+                      : currentMemberRole === 'admin'
+                      ? 'Administrador'
                       : currentMemberRole === 'manager'
                       ? 'Gerente'
                       : currentMemberRole === 'cashier'

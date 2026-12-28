@@ -3,7 +3,7 @@ import {
   LayoutDashboard, ShoppingCart, ShoppingBag, Package, 
   Boxes, Users, CreditCard, DollarSign, 
   UserCheck, Settings, User, ShieldAlert, 
-  HelpCircle, ChevronLeft, ChevronRight, Store, Cake
+  HelpCircle, ChevronLeft, ChevronRight, Store, Cake, Wallet
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -59,7 +59,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       title: 'OPERAÇÕES DA LOJA',
       items: [
-        { id: 'pos', label: 'Frente de Caixa (PDV)', icon: ShoppingCart, badge: 'Caixa', badgeType: 'primary' },
+        { id: 'pos', label: 'Frente de Caixa (PDV)', icon: ShoppingCart, badge: 'PDV', badgeType: 'primary' },
+        { id: 'cash_register', label: 'Controle de Caixa', icon: Wallet },
         { id: 'products', label: 'Roupas & Produtos', icon: Package, badge: 'Catálogo', badgeType: 'primary' },
         { id: 'stock', label: 'Controle de Estoque', icon: Boxes },
         { id: 'sales', label: 'Histórico de Vendas', icon: ShoppingBag },
@@ -87,13 +88,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'team', 
           label: 'Equipe & Permissões', 
           icon: UserCheck, 
-          requiredRoles: ['owner', 'manager'] 
+          requiredRoles: ['owner', 'admin', 'manager'] 
         },
         { 
           id: 'settings', 
           label: 'Configurações da Loja', 
           icon: Settings, 
-          requiredRoles: ['owner', 'manager'] 
+          requiredRoles: ['owner', 'admin', 'manager'] 
         },
       ],
     },

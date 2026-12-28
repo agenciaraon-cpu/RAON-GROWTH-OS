@@ -20,6 +20,7 @@ import {
   Cake,
   AlertCircle,
   X,
+  Sparkles,
 } from 'lucide-react';
 import { Client, PaymentMethod } from '../../types';
 import { getClientFinancials, useRetailData } from '../../context/RetailDataContext';
@@ -47,6 +48,7 @@ const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cartao_debito: 'Cartão de Débito',
   cartao_credito: 'Cartão de Crédito',
   crediario: 'Crediário / Fiado',
+  credito_cliente: 'Crédito de Troca',
 };
 
 export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
@@ -402,6 +404,12 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" /> Em Dia / Quitado
+                </span>
+              )}
+
+              {fin.storeCreditBalance > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/30 text-sky-200 text-[10px] font-bold inline-flex items-center gap-1 font-mono">
+                  <Sparkles className="w-3 h-3" /> Crédito de Troca: {formatCurrencyBRL(fin.storeCreditBalance)}
                 </span>
               )}
 

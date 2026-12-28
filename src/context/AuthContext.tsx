@@ -193,6 +193,7 @@ const SUPER_ADMIN_PROFILE: Profile = {
 
 const ROLE_NAMES: Record<RoleCode, string> = {
   owner: 'Proprietário',
+  admin: 'Administrador',
   manager: 'Gerente',
   cashier: 'Operador de Caixa',
   sales: 'Vendedor',

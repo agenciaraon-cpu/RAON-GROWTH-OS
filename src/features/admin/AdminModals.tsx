@@ -137,7 +137,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       setOwnerBirthDate(editingRecord.ownerBirthDate || '');
       setMonthlyFee(
         formatDecimalBR(
-          editingRecord.isPaymentExempt ? 0 : editingRecord.monthlyFee ?? defaultMonthlyFee
+          Number(editingRecord.isPaymentExempt ? 0 : editingRecord.monthlyFee ?? defaultMonthlyFee)
         )
       );
       setDueDate(editingRecord.dueDate || '');

@@ -2,7 +2,7 @@
 // Varejou — Definições de Tipos TypeScript
 // ==============================================================================
 
-export type RoleCode = 'owner' | 'manager' | 'cashier' | 'sales' | 'stock' | 'financial' | 'client';
+export type RoleCode = 'owner' | 'admin' | 'manager' | 'cashier' | 'sales' | 'stock' | 'financial' | 'client';
 
 export interface Profile {
   id: string;
@@ -200,6 +200,7 @@ export interface AuditLog {
 export type AppNavigationRoute = 
   | 'overview'
   | 'pos'
+  | 'cash_register'
   | 'sales'
   | 'products'
   | 'stock'
@@ -274,6 +275,8 @@ export interface Client {
   currentDebt: number; // Saldo restante a pagar
   paymentDueDate?: string; // YYYY-MM-DD (Data de vencimento do pagamento)
   creditHistory?: ClientCreditTransaction[];
+  storeCreditBalance?: number; // Crédito disponível de trocas/devoluções
+  storeCreditHistory?: ClientStoreCreditTransaction[];
   notes?: string;
   createdAt: string;
   updatedAt?: string;
@@ -290,7 +293,106 @@ export interface SaleItem {
   subtotal: number;
 }
 
-export type PaymentMethod = 'dinheiro' | 'pix' | 'cartao_credito' | 'cartao_debito' | 'crediario';
+export type PaymentMethod =
+  | 'dinheiro'
+  | 'pix'
+  | 'cartao_credito'
+  | 'cartao_debito'
+  | 'crediario'
+  | 'credito_cliente';
+
+export type SaleStatus = 'completed' | 'partially_returned' | 'returned' | 'canceled';
+
+export interface ReturnedSaleItemRecord {
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+}
+
+export interface SaleReturn {
+  id: string;
+  tenantId: string;
+  saleId: string;
+  saleCode: string;
+  type: 'return' | 'exchange_credit' | 'cancel';
+  items: ReturnedSaleItemRecord[];
+  totalAmount: number;
+  reason: string;
+  refundMethod: 'dinheiro' | 'credito_cliente' | 'abatimento_crediario' | 'estorno_outro';
+  cashRegisterId?: string;
+  adjustedOnOpenRegister?: boolean;
+  clientId?: string;
+  userId?: string;
+  userName: string;
+  createdAt: string;
+}
+
+export interface ClientStoreCreditTransaction {
+  id: string;
+  type: 'issue' | 'use';
+  amount: number;
+  description: string;
+  saleId?: string;
+  returnId?: string;
+  userName?: string;
+  createdAt: string;
+}
+
+export type CashMovementType =
+  | 'opening'
+  | 'sale_cash'
+  | 'suprimento'
+  | 'sangria'
+  | 'refund_cash'
+  | 'adjustment_refund'
+  | 'closing'
+  | 'reopen';
+
+export interface CashMovement {
+  id: string;
+  tenantId: string;
+  cashRegisterId: string;
+  type: CashMovementType;
+  amount: number;
+  reason: string;
+  saleId?: string;
+  saleCode?: string;
+  userId: string;
+  userName: string;
+  createdAt: string;
+}
+
+export interface CashRegister {
+  id: string;
+  tenantId: string;
+  code: string;
+  openedByUserId: string;
+  openedByName: string;
+  openedAt: string;
+  initialAmount: number;
+  status: 'open' | 'closed';
+  closedByUserId?: string;
+  closedByName?: string;
+  closedAt?: string;
+  expectedCash?: number;
+  countedAmount?: number;
+  difference?: number; // countedAmount - expectedCash (+ sobra, - falta)
+  closingNotes?: string;
+  totalsByPayment?: {
+    dinheiro: number;
+    pix: number;
+    cartao_credito: number;
+    cartao_debito: number;
+    crediario: number;
+    credito_cliente: number;
+  };
+  reopenedByName?: string;
+  reopenedAt?: string;
+  reopenReason?: string;
+}
 
 export interface Sale {
   id: string;
@@ -299,15 +401,23 @@ export interface Sale {
   clientId?: string;
   clientName: string;
   sellerName: string;
+  sellerUserId?: string;
+  cashRegisterId?: string;
   items: SaleItem[];
   subtotal: number;
   discount: number;
+  storeCreditUsed?: number; // Crédito de troca abatido na venda
   total: number;
   paymentMethod: PaymentMethod;
   paymentDueDate?: string; // YYYY-MM-DD (para vendas no crediário)
   amountPaid?: number;
   change?: number;
-  status: 'completed' | 'canceled';
+  status: SaleStatus;
+  returnedTotal?: number;
+  returnedQuantities?: Record<string, number>; // productId -> qty já devolvida
+  cancelReason?: string;
+  canceledAt?: string;
+  canceledBy?: string;
   createdAt: string;
 }
 

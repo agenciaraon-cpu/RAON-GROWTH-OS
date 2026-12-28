@@ -331,45 +331,45 @@ export const ReceivablesView: React.FC = () => {
       </div>
 
       {/* Tabela (Desktop) + Cards (Mobile) de Contas a Receber */}
-      {filteredList.length === 0 ? (
-        <div className="p-12 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl space-y-3">
-          <DollarSign className="w-10 h-10 text-slate-400 mx-auto opacity-50" />
-          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-            Nenhuma conta encontrada neste filtro
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            Quando você realizar uma venda no crediário pelo PDV ou cadastrar um saldo em aberto na ficha do cliente, ele aparecerá automaticamente aqui.
-          </p>
-        </div>
-      ) : (
-        <>
-          {/* Tabela Desktop */}
-          <div className="hidden md:block bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-[#080B14] border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    <th className="py-3.5 px-4">Cliente</th>
-                    <th className="py-3.5 px-3">Venda</th>
-                    <th className="py-3.5 px-3">Vencimento</th>
-                    <th className="py-3.5 px-3 text-right">Valor</th>
-                    <th className="py-3.5 px-3 text-right">Recebido</th>
-                    <th className="py-3.5 px-3 text-right">Saldo</th>
-                    <th className="py-3.5 px-3">Situação</th>
-                    <th className="py-3.5 px-4 text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday, saleOrigin }) => {
-                    const waUrl = isOpen
-                      ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
-                      : null;
+      <div className="hidden md:block bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 dark:bg-[#080B14] border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <th className="py-3.5 px-4">Cliente</th>
+                <th className="py-3.5 px-3">Venda</th>
+                <th className="py-3.5 px-3">Vencimento</th>
+                <th className="py-3.5 px-3 text-right">Valor</th>
+                <th className="py-3.5 px-3 text-right">Recebido</th>
+                <th className="py-3.5 px-3 text-right">Saldo</th>
+                <th className="py-3.5 px-3">Situação</th>
+                <th className="py-3.5 px-4 text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {filteredList.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-12 px-6 text-center">
+                    <DollarSign className="w-9 h-9 text-slate-400 mx-auto opacity-45 mb-2" />
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                      Nenhuma conta a receber neste filtro ainda
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
+                      Ao realizar uma venda no <strong>Crediário</strong> pelo PDV ou lançar um saldo na ficha do cliente, a linha aparecerá aqui com o botão <strong>Registrar recebimento</strong> (baixa total ou parcial).
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday, saleOrigin }) => {
+                  const waUrl = isOpen
+                    ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
+                    : null;
 
-                    return (
-                      <tr
-                        key={client.id}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition"
-                      >
+                  return (
+                    <tr
+                      key={client.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition"
+                    >
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-slate-900 dark:text-white">{client.name}</div>
                           {client.phone && (
@@ -453,14 +453,26 @@ export const ReceivablesView: React.FC = () => {
                         </td>
                       </tr>
                     );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                  })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-          {/* Cards Mobile */}
-          <div className="md:hidden space-y-3">
+      {/* Cards Mobile */}
+      <div className="md:hidden space-y-3">
+        {filteredList.length === 0 ? (
+          <div className="p-10 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl space-y-2">
+            <DollarSign className="w-9 h-9 text-slate-400 mx-auto opacity-45" />
+            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              Nenhuma conta a receber neste filtro
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Vendas no crediário aparecerão aqui com botão Registrar recebimento.
+            </p>
+          </div>
+        ) : null}
             {filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday, saleOrigin }) => {
               const waUrl = isOpen
                 ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
@@ -570,8 +582,6 @@ export const ReceivablesView: React.FC = () => {
               );
             })}
           </div>
-        </>
-      )}
 
       {/* Modal: Dar Baixa */}
       {payClient && (

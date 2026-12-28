@@ -20,6 +20,7 @@ import {
   Sun,
   Moon,
   LogOut,
+  Wallet,
 } from 'lucide-react';
 import { AppNavigationRoute, RoleCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -79,6 +80,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     {
       title: 'Operações da Loja',
       items: [
+        { id: 'cash_register', label: 'Controle de Caixa', icon: Wallet },
         { id: 'stock', label: 'Estoque', icon: Boxes },
         { id: 'sales', label: 'Histórico de Vendas', icon: ShoppingBag },
         {
@@ -101,13 +103,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           id: 'team',
           label: 'Equipe & Permissões',
           icon: UserCheck,
-          requiredRoles: ['owner', 'manager'],
+          requiredRoles: ['owner', 'admin', 'manager'],
         },
         {
           id: 'settings',
           label: 'Configurações',
           icon: Settings,
-          requiredRoles: ['owner', 'manager'],
+          requiredRoles: ['owner', 'admin', 'manager'],
         },
         {
           id: 'raon_admin',
