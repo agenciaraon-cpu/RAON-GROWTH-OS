@@ -80,7 +80,7 @@ export const ProfileView: React.FC = () => {
         avatarUrl: avatarPreview,
       });
 
-      setSuccessMessage('Perfil atualizado com sucesso no RAON System!');
+      setSuccessMessage('Perfil atualizado com sucesso no Varejou!');
       setTimeout(() => setSuccessMessage(null), 3500);
     } catch (err: any) {
       setErrorMessage(err.message || 'Erro ao salvar alterações no perfil.');
@@ -224,7 +224,20 @@ export const ProfileView: React.FC = () => {
             </p>
           </div>
           <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#17B897]/15 text-[#17B897] uppercase">
-            Perfil: {currentMemberRole === 'client' ? 'Cliente' : currentMemberRole === 'owner' ? 'Proprietário' : currentMemberRole || 'Cliente'}
+            Perfil:{' '}
+            {currentMemberRole === 'owner'
+              ? 'Proprietário'
+              : currentMemberRole === 'manager'
+              ? 'Gerente'
+              : currentMemberRole === 'cashier'
+              ? 'Operador de Caixa'
+              : currentMemberRole === 'sales'
+              ? 'Vendedor'
+              : currentMemberRole === 'stock'
+              ? 'Estoquista'
+              : currentMemberRole === 'financial'
+              ? 'Financeiro'
+              : 'Proprietário'}
           </span>
         </div>
 
@@ -268,7 +281,7 @@ export const ProfileView: React.FC = () => {
               <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               <input
                 type="text"
-                placeholder="(71) 98303-2979"
+                placeholder="(75) 99999-9999"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
                 className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-[#345CF3] outline-hidden font-mono transition"

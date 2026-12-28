@@ -104,16 +104,18 @@ export const Header: React.FC<HeaderProps> = ({
       }`}
     >
       {/* Left: Brand (Mobile) & Tenant Selector & Global Search */}
-      <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0 max-w-xl">
+      <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
         <div className={`flex items-center gap-2 shrink-0 ${collapsed ? 'flex' : 'md:hidden'}`}>
-          <img 
-            src="/logovarejo.png" 
-            alt="Varejou" 
-            onError={e => {
-              (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
-            }}
-            className="h-7 sm:h-8 w-auto object-contain"
-          />
+          <div className="bg-white rounded-lg p-1 shadow-xs flex items-center justify-center shrink-0">
+            <img 
+              src="/logovarejo.png" 
+              alt="Varejou" 
+              onError={e => {
+                (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+              }}
+              className="h-6 sm:h-7 w-auto object-contain"
+            />
+          </div>
         </div>
 
         {/* Tenant Selector */}
@@ -209,19 +211,19 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={handleCopyStoreRegistrationLink}
             title="Copiar link para enviar ao cliente cadastrar a loja dele"
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Link className="w-3.5 h-3.5 text-[#345CF3]" />
-            <span>{copiedStoreLink ? 'Link Copiado!' : 'Link de Cadastro de Lojas'}</span>
+            <span>{copiedStoreLink ? 'Link Copiado!' : 'Link de Cadastro'}</span>
           </button>
         )}
 
         {/* Search Field */}
-        <div className="relative flex-1 hidden lg:block">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+        <div className="relative flex-1 min-w-[210px] max-w-md hidden md:block">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
           <input
             type="text"
-            placeholder="Pesquisar roupas, produtos, clientes..."
+            placeholder="Pesquisar produtos, clientes..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-850 border border-transparent focus:border-[#345CF3] text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 outline-hidden transition"
@@ -229,13 +231,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right Controls: Database Status (ADMIN ONLY), Theme, Notifications, Profile */}
+      {/* Right Controls: Database Status (SUPER ADMIN ONLY, never in Visão do Cliente), Theme, Notifications, Profile */}
       <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-        {/* Supabase Status / Assistant Button: ONLY visible to platform superadmin (Thiago Pinheiro) */}
-        {isPlatformAdmin && (
+        {/* Selo técnico Supabase: estritamente oculto para lojistas e na Visão do Cliente */}
+        {isPlatformAdmin && !isAdminPreviewingClient && currentUser?.isPlatformAdmin === true && (
           <button
             onClick={onOpenSupabaseAssistant}
-            title="Painel Técnico Supabase (visível apenas para o SuperAdmin Thiago Pinheiro)"
+            title="Painel Técnico Supabase (visível apenas para o Super Admin fora da Visão do Cliente)"
             className={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition border cursor-pointer min-h-[38px] ${
               isSupabaseConfigured
                 ? 'bg-[#17B897]/10 text-[#17B897] border-[#17B897]/30 hover:bg-[#17B897]/20'
@@ -364,9 +366,17 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-[10px] font-semibold text-[#17B897] block uppercase tracking-wider">
                 {currentMemberRole === 'owner'
                   ? 'Proprietário'
-                  : currentMemberRole === 'client' || currentUser?.accountRole === 'client'
-                  ? 'Cliente'
-                  : currentMemberRole || 'Cliente'}
+                  : currentMemberRole === 'manager'
+                  ? 'Gerente'
+                  : currentMemberRole === 'cashier'
+                  ? 'Caixa'
+                  : currentMemberRole === 'sales'
+                  ? 'Vendedor'
+                  : currentMemberRole === 'stock'
+                  ? 'Estoquista'
+                  : currentMemberRole === 'financial'
+                  ? 'Financeiro'
+                  : 'Proprietário'}
               </span>
             </div>
 
@@ -387,11 +397,19 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#17B897]/15 text-[#17B897] border border-[#17B897]/30 uppercase">
                     {currentMemberRole === 'owner'
                       ? 'Proprietário'
-                      : currentMemberRole === 'client' || currentUser?.accountRole === 'client'
-                      ? 'Cliente'
-                      : currentMemberRole || 'Cliente'}
+                      : currentMemberRole === 'manager'
+                      ? 'Gerente'
+                      : currentMemberRole === 'cashier'
+                      ? 'Caixa'
+                      : currentMemberRole === 'sales'
+                      ? 'Vendedor'
+                      : currentMemberRole === 'stock'
+                      ? 'Estoquista'
+                      : currentMemberRole === 'financial'
+                      ? 'Financeiro'
+                      : 'Proprietário'}
                   </span>
-                  {isPlatformAdmin && (
+                  {isPlatformAdmin && !isAdminPreviewingClient && (
                     <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 uppercase">
                       Admin RAON
                     </span>

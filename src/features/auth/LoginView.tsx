@@ -82,14 +82,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {/* Topo do Painel com Logomarca Oficial */}
         <div className="relative z-10 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <img 
-              src="/logovarejo.png" 
-              alt="Varejou" 
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
-              }}
-              className="h-12 w-auto object-contain"
-            />
+            <div className="bg-white rounded-2xl p-2 shadow-lg inline-flex items-center justify-center shrink-0">
+              <img 
+                src="/logovarejo.png" 
+                alt="Varejou" 
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+                }}
+                className="h-14 sm:h-16 w-14 sm:w-16 object-contain"
+              />
+            </div>
           </div>
           <span className="text-[11px] font-semibold text-slate-400">
             Sua loja. Seu controle.
@@ -207,15 +209,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="w-full max-w-md space-y-7">
           {/* Cabeçalho do Login */}
           <div className="text-center sm:text-left space-y-2">
-            <div className="flex items-center justify-center sm:justify-start gap-2 mb-2 lg:hidden">
-              <img 
-                src="/logovarejo.png" 
-                alt="Varejou" 
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
-                }}
-                className="h-10 w-auto object-contain"
-              />
+            <div className="flex items-center justify-center sm:justify-start gap-2 mb-3 lg:hidden">
+              <div className="bg-white rounded-2xl p-2 border border-slate-200 shadow-xs inline-flex items-center justify-center shrink-0">
+                <img 
+                  src="/logovarejo.png" 
+                  alt="Varejou" 
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+                  }}
+                  className="h-14 w-14 object-contain"
+                />
+              </div>
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               Acesse o Varejou

@@ -7,7 +7,9 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { RoleCode, TenantMember } from '../../types';
 
-const ROLES_INFO: Record<RoleCode, { name: string; desc: string; badgeColor: string }> = {
+type StaffRoleCode = Exclude<RoleCode, 'client'>;
+
+const ROLES_INFO: Record<StaffRoleCode, { name: string; desc: string; badgeColor: string }> = {
   owner: {
     name: 'Proprietário',
     desc: 'Controle total da empresa, dados comerciais, finanças e convites de equipe.',
@@ -38,12 +40,12 @@ const ROLES_INFO: Record<RoleCode, { name: string; desc: string; badgeColor: str
     desc: 'Contas a pagar/receber, conciliação e relatórios financeiros.',
     badgeColor: 'bg-purple-500/15 text-purple-500 border-purple-500/30',
   },
-  client: {
-    name: 'Cliente',
-    desc: 'Acesso direto de cliente para cadastrar e operar sua loja no Varejou.',
-    badgeColor: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
-  },
 };
+
+const STAFF_ROLE_KEYS = Object.keys(ROLES_INFO) as StaffRoleCode[];
+
+const getStaffRoleInfo = (roleCode: RoleCode) =>
+  roleCode === 'client' ? ROLES_INFO.sales : ROLES_INFO[roleCode] || ROLES_INFO.sales;
 
 export const TeamManagementView: React.FC = () => {
   const { 
@@ -98,7 +100,7 @@ export const TeamManagementView: React.FC = () => {
 
   const handleOpenEdit = (member: TenantMember) => {
     setEditingMember(member);
-    setSelectedRoleForEdit(member.roleCode);
+    setSelectedRoleForEdit(member.roleCode === 'client' ? 'sales' : member.roleCode);
   };
 
   const handleSaveRole = async () => {
@@ -107,7 +109,7 @@ export const TeamManagementView: React.FC = () => {
 
     const res = await updateMemberRole(editingMember.id, selectedRoleForEdit);
     if (res.success) {
-      setFeedback({ type: 'success', text: `Papel de ${editingMember.userName} atualizado para ${ROLES_INFO[selectedRoleForEdit].name}.` });
+      setFeedback({ type: 'success', text: `Papel de ${editingMember.userName} atualizado para ${getStaffRoleInfo(selectedRoleForEdit).name}.` });
       setEditingMember(null);
       setTimeout(() => setFeedback(null), 3500);
     } else {
@@ -175,7 +177,7 @@ export const TeamManagementView: React.FC = () => {
 
       {/* Roles Legend / Breakdown */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {(Object.keys(ROLES_INFO) as RoleCode[]).map(roleKey => {
+        {STAFF_ROLE_KEYS.map(roleKey => {
           const role = ROLES_INFO[roleKey];
           const membersWithRole = tenantMembers.filter(m => m.roleCode === roleKey).length;
           return (
@@ -202,7 +204,7 @@ export const TeamManagementView: React.FC = () => {
               Colaboradores Cadastrados ({tenantMembers.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Usuários com acesso concedido a {currentTenant?.name}
+              Usuários com acesso concedido à loja{currentTenant?.name ? ` ${currentTenant.name}` : ''}.
             </p>
           </div>
         </div>
@@ -220,7 +222,7 @@ export const TeamManagementView: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {tenantMembers.map(member => {
-                const roleInfo = ROLES_INFO[member.roleCode] || ROLES_INFO.sales;
+                const roleInfo = getStaffRoleInfo(member.roleCode);
                 const isCurrentUser = member.userId === currentUser?.id;
 
                 return (
@@ -363,7 +365,7 @@ export const TeamManagementView: React.FC = () => {
                   <option value="owner">Proprietário (Acesso Irrestrito)</option>
                 </select>
                 <span className="text-[10px] text-slate-400 mt-1 block">
-                  {ROLES_INFO[inviteRole].desc}
+                  {getStaffRoleInfo(inviteRole).desc}
                 </span>
               </div>
 
@@ -416,7 +418,7 @@ export const TeamManagementView: React.FC = () => {
               </label>
 
               <div className="space-y-1.5">
-                {(Object.keys(ROLES_INFO) as RoleCode[]).map(rCode => {
+                {STAFF_ROLE_KEYS.map(rCode => {
                   const isSelected = selectedRoleForEdit === rCode;
                   const rInfo = ROLES_INFO[rCode];
                   return (

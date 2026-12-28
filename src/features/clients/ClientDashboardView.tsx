@@ -712,7 +712,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                 type="number"
                 step="0.01"
                 min="0.01"
-                placeholder="Ex: 100.00"
+                placeholder="Ex: 100,00"
                 value={baixaAmount}
                 onChange={e => setBaixaAmount(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-hidden focus:border-emerald-500"
@@ -816,7 +816,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({
                 type="number"
                 step="0.01"
                 min="0.01"
-                placeholder="Ex: 150.00"
+                placeholder="Ex: 150,00"
                 value={newDebtAmount}
                 onChange={e => setNewDebtAmount(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-hidden focus:border-amber-500"

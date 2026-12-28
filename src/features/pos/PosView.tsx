@@ -846,7 +846,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                 <input
                   type="number"
                   step="0.5"
-                  placeholder="Ex: 100.00"
+                  placeholder="Ex: 100,00"
                   value={amountPaid}
                   onChange={e => setAmountPaid(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-700 text-sm font-mono font-bold"
@@ -959,7 +959,7 @@ export const PosView: React.FC<PosViewProps> = ({ onNavigate }) => {
                     required
                     value={newClientPhone}
                     onChange={e => setNewClientPhone(formatPhoneBR(e.target.value))}
-                    placeholder="(71) 99999-9999"
+                    placeholder="(75) 99999-9999"
                     className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white outline-hidden focus:border-app-primary"
                   />
                 </div>

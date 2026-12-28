@@ -120,7 +120,7 @@ export const CreateTenantModal: React.FC<CreateTenantModalProps> = ({
             </label>
             <input
               type="text"
-              placeholder="(71) 98303-2979"
+              placeholder="(75) 99999-9999"
               value={phone}
               onChange={e => setPhone(e.target.value)}
               className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-app-primary outline-hidden font-mono"

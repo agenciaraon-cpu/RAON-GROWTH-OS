@@ -632,7 +632,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
                   {currentUser?.isPlatformAdmin ? 'Acesso de Administrador Realizado' : 'Acesso Realizado na Loja'}
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                  {currentUser?.fullName} autenticou-se com sucesso na loja {currentTenant?.name}{currentMemberRole === 'client' ? ' (Cliente)' : ''}.
+                  {currentUser?.fullName} autenticou-se com sucesso na loja {currentTenant?.name}.
                 </span>
               </div>
               <span className="text-[10px] text-slate-400 shrink-0 font-mono">

@@ -126,15 +126,17 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
             <span>Voltar ao login</span>
           </button>
 
-          <div className="flex items-center gap-3 mb-2">
-            <img 
-              src="/logovarejo.png" 
-              alt="Varejou" 
-              onError={e => {
-                (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
-              }}
-              className="w-12 h-12 object-contain rounded-xl shrink-0 filter drop-shadow-sm" 
-            />
+          <div className="flex items-center gap-4 mb-2">
+            <div className="bg-white rounded-2xl p-2 border border-slate-200 shadow-xs flex items-center justify-center shrink-0 w-20 h-20">
+              <img 
+                src="/logovarejo.png" 
+                alt="Varejou" 
+                onError={e => {
+                  (e.target as HTMLImageElement).src = '/assets/aistudio/logovarejo_0f870eab.png';
+                }}
+                className="w-full h-full object-contain" 
+              />
+            </div>
             <div>
               <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                 Cadastrar sua Loja no Varejou
@@ -226,7 +228,7 @@ export const RegisterView: React.FC<RegisterViewProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="(75) 98864-4742"
+                  placeholder="(75) 99999-9999"
                   value={storeWhatsApp}
                   onChange={e => setStoreWhatsApp(formatPhone(e.target.value))}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-[#345CF3] outline-hidden font-mono"

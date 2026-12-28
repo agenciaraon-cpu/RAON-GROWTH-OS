@@ -443,7 +443,7 @@ export const ClientsView: React.FC = () => {
               <input
                 type="text"
                 required
-                placeholder="(71) 99999-8888"
+                placeholder="(75) 99999-9999"
                 value={phone}
                 onChange={e => setPhone(formatPhoneBR(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-xs font-mono"
@@ -626,7 +626,7 @@ export const ClientsView: React.FC = () => {
                   type="number"
                   step="0.01"
                   min="0"
-                  placeholder="0.00"
+                  placeholder="0,00"
                   value={baixaNowInput}
                   onChange={e => setBaixaNowInput(e.target.value)}
                   className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#0E172E] border border-emerald-500/40 text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 outline-hidden"
@@ -1289,7 +1289,7 @@ export const ClientsView: React.FC = () => {
                   type="number"
                   step="0.01"
                   required
-                  placeholder="0.00"
+                  placeholder="0,00"
                   value={paymentAmount}
                   onChange={e => setPaymentAmount(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 text-sm font-mono font-bold"

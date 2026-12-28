@@ -34,6 +34,7 @@ import { ClientsView } from './features/clients/ClientsView';
 import { BirthdaysView } from './features/clients/BirthdaysView';
 import { SalesHistoryView } from './features/sales/SalesHistoryView';
 import { ReceivablesView } from './features/receivables/ReceivablesView';
+import { CrediarioView } from './features/crediario/CrediarioView';
 
 import { AppNavigationRoute } from './types';
 import {
@@ -178,8 +179,9 @@ function AppContent() {
       case 'receivables':
         return <ReceivablesView />;
       case 'clients':
-      case 'credit':
         return <ClientsView />;
+      case 'credit':
+        return <CrediarioView />;
       case 'birthdays':
         return <BirthdaysView onNavigate={setCurrentRoute} />;
       case 'profile':

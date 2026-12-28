@@ -30,8 +30,23 @@ function buildWhatsAppReminderUrl(client: Client, storeName: string): string | n
   return `https://wa.me/${fullNumber}?text=${msg}`;
 }
 
+function formatDecimalBR(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toFixed(2).replace('.', ',');
+}
+
+function parseDecimalBR(raw: string): number {
+  const cleaned = raw.replace(/[^\d.,]/g, '').trim();
+  if (!cleaned) return 0;
+  const normalized = cleaned.includes(',')
+    ? cleaned.replace(/\./g, '').replace(',', '.')
+    : cleaned;
+  const num = Number(normalized);
+  return Number.isFinite(num) ? Math.max(0, num) : 0;
+}
+
 export const ReceivablesView: React.FC = () => {
-  const { clients, recordClientPayment, addClientDebt } = useRetailData();
+  const { clients, sales, recordClientPayment, addClientDebt } = useRetailData();
   const { currentTenant } = useAuth();
 
   const [filter, setFilter] = useState<ReceivableFilter>('open');
@@ -51,6 +66,16 @@ export const ReceivablesView: React.FC = () => {
   const [chargeDescription, setChargeDescription] = useState('');
   const [chargeError, setChargeError] = useState<string | null>(null);
 
+  const latestSaleByClient = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sale of sales) {
+      if (sale.clientId && sale.paymentMethod === 'crediario' && !map.has(sale.clientId)) {
+        map.set(sale.clientId, sale.code || sale.id);
+      }
+    }
+    return map;
+  }, [sales]);
+
   const enriched = useMemo(() => {
     return clients
       .map(client => {
@@ -61,6 +86,7 @@ export const ReceivablesView: React.FC = () => {
         const isDueToday = isOpen && days === 0;
         const isUpcoming = isOpen && days !== null && days > 0;
         const isPaid = !isOpen && fin.totalPaid > 0;
+        const saleOrigin = latestSaleByClient.get(client.id) || 'Lançamento manual';
 
         return {
           client,
@@ -71,10 +97,11 @@ export const ReceivablesView: React.FC = () => {
           isDueToday,
           isUpcoming,
           isPaid,
+          saleOrigin,
         };
       })
       .filter(item => item.isOpen || item.isPaid || item.fin.totalDebt > 0);
-  }, [clients]);
+  }, [clients, latestSaleByClient]);
 
   const totals = useMemo(() => {
     return enriched.reduce(
@@ -132,7 +159,7 @@ export const ReceivablesView: React.FC = () => {
   const openPayModal = (client: Client) => {
     const fin = getClientFinancials(client);
     setPayClient(client);
-    setPayAmount(fin.remainingDebt > 0 ? fin.remainingDebt.toFixed(2) : '');
+    setPayAmount(fin.remainingDebt > 0 ? formatDecimalBR(fin.remainingDebt) : '');
     setPayMethod('pix');
     setPayDescription('');
     setPayError(null);
@@ -141,8 +168,8 @@ export const ReceivablesView: React.FC = () => {
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payClient) return;
-    const parsed = parseFloat(payAmount.replace(',', '.'));
-    if (!parsed || parsed <= 0) {
+    const parsed = parseDecimalBR(payAmount);
+    if (parsed <= 0) {
       setPayError('Informe um valor recebido maior que zero.');
       return;
     }
@@ -164,8 +191,8 @@ export const ReceivablesView: React.FC = () => {
   const handleConfirmCharge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chargeClient) return;
-    const parsed = parseFloat(chargeAmount.replace(',', '.'));
-    if (!parsed || parsed <= 0) {
+    const parsed = parseDecimalBR(chargeAmount);
+    if (parsed <= 0) {
       setChargeError('Informe um valor maior que zero.');
       return;
     }
@@ -303,7 +330,7 @@ export const ReceivablesView: React.FC = () => {
         </div>
       </div>
 
-      {/* Lista de Contas a Receber */}
+      {/* Tabela (Desktop) + Cards (Mobile) de Contas a Receber */}
       {filteredList.length === 0 ? (
         <div className="p-12 text-center bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl space-y-3">
           <DollarSign className="w-10 h-10 text-slate-400 mx-auto opacity-50" />
@@ -315,18 +342,135 @@ export const ReceivablesView: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday }) => {
-            const waUrl = isOpen
-              ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
-              : null;
+        <>
+          {/* Tabela Desktop */}
+          <div className="hidden md:block bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-[#080B14] border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th className="py-3.5 px-4">Cliente</th>
+                    <th className="py-3.5 px-3">Venda</th>
+                    <th className="py-3.5 px-3">Vencimento</th>
+                    <th className="py-3.5 px-3 text-right">Valor</th>
+                    <th className="py-3.5 px-3 text-right">Recebido</th>
+                    <th className="py-3.5 px-3 text-right">Saldo</th>
+                    <th className="py-3.5 px-3">Situação</th>
+                    <th className="py-3.5 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday, saleOrigin }) => {
+                    const waUrl = isOpen
+                      ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
+                      : null;
 
-            return (
-              <div
-                key={client.id}
-                className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
-              >
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    return (
+                      <tr
+                        key={client.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition"
+                      >
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-slate-900 dark:text-white">{client.name}</div>
+                          {client.phone && (
+                            <div className="text-[11px] font-mono text-slate-400">{client.phone}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {saleOrigin}
+                        </td>
+                        <td className="py-3.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {client.paymentDueDate ? formatDateBR(client.paymentDueDate) : '—'}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                          {formatCurrencyBRL(fin.totalDebt)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                          {formatCurrencyBRL(fin.totalPaid)}
+                        </td>
+                        <td
+                          className={`py-3.5 px-3 text-right font-mono font-extrabold tabular-nums whitespace-nowrap ${
+                            isOpen ? 'text-amber-500' : 'text-emerald-500'
+                          }`}
+                        >
+                          {formatCurrencyBRL(fin.remainingDebt)}
+                        </td>
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          {isOverdue ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[10px] font-bold">
+                              <AlertTriangle className="w-3 h-3" />
+                              Vencido ({Math.abs(days || 0)}d)
+                            </span>
+                          ) : isDueToday ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-bold">
+                              <Clock className="w-3 h-3" />
+                              Vence hoje
+                            </span>
+                          ) : isOpen ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-bold">
+                              <Clock className="w-3 h-3" />
+                              Em aberto
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Quitado
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            {isOpen && (
+                              <button
+                                type="button"
+                                onClick={() => openPayModal(client)}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                <span>Registrar recebimento</span>
+                              </button>
+                            )}
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Cobrar no WhatsApp"
+                                className="p-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400"
+                              >
+                                <WhatsAppIcon className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openChargeModal(client)}
+                              title="Lançar novo débito"
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Cards Mobile */}
+          <div className="md:hidden space-y-3">
+            {filteredList.map(({ client, fin, days, isOpen, isOverdue, isDueToday, saleOrigin }) => {
+              const waUrl = isOpen
+                ? buildWhatsAppReminderUrl(client, currentTenant?.name || 'nossa loja')
+                : null;
+
+              return (
+                <div
+                  key={client.id}
+                  className="p-4 rounded-2xl bg-white dark:bg-[#0E172E] border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
+                >
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
@@ -355,30 +499,30 @@ export const ReceivablesView: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      {client.phone && <span className="font-mono">{client.phone}</span>}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono">{saleOrigin}</span>
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        Vencimento: <strong>{formatDateBR(client.paymentDueDate)}</strong>
+                        Venc.: <strong>{formatDateBR(client.paymentDueDate)}</strong>
                       </span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 sm:gap-5 text-left md:text-right shrink-0">
+                  <div className="grid grid-cols-3 gap-3 text-left">
                     <div>
-                      <span className="text-[10px] text-slate-400 block uppercase">Total</span>
+                      <span className="text-[10px] text-slate-400 block uppercase">Valor</span>
                       <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300 tabular-nums">
                         {formatCurrencyBRL(fin.totalDebt)}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block uppercase">Pago</span>
+                      <span className="text-[10px] text-slate-400 block uppercase">Recebido</span>
                       <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                         {formatCurrencyBRL(fin.totalPaid)}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block uppercase">Em Aberto</span>
+                      <span className="text-[10px] text-slate-400 block uppercase">Saldo</span>
                       <span
                         className={`text-sm font-mono font-black tabular-nums ${
                           isOpen ? 'text-amber-500' : 'text-emerald-500'
@@ -388,66 +532,45 @@ export const ReceivablesView: React.FC = () => {
                       </span>
                     </div>
                   </div>
-                </div>
 
-                {/* Barra de progresso */}
-                <div className="space-y-1">
-                  <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        isOpen ? 'bg-amber-500' : 'bg-emerald-500'
-                      }`}
-                      style={{ width: `${fin.paidPercent}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-400">
-                    <span>{fin.paidPercent}% recebido</span>
-                    <span>
-                      {isOpen
-                        ? `Falta receber ${formatCurrencyBRL(fin.remainingDebt)}`
-                        : 'Saldo totalmente quitado'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Ações */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openChargeModal(client)}
-                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Novo Débito</span>
-                  </button>
-
-                  {waUrl && (
-                    <a
-                      href={waUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <WhatsAppIcon className="w-3.5 h-3.5" />
-                      <span>Cobrar no WhatsApp</span>
-                    </a>
-                  )}
-
-                  {isOpen && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => openPayModal(client)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      onClick={() => openChargeModal(client)}
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
                     >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Dar Baixa</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Novo Débito</span>
                     </button>
-                  )}
+
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <WhatsAppIcon className="w-3.5 h-3.5" />
+                        <span>Cobrar</span>
+                      </a>
+                    )}
+
+                    {isOpen && (
+                      <button
+                        type="button"
+                        onClick={() => openPayModal(client)}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Registrar recebimento</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* Modal: Dar Baixa */}
@@ -487,16 +610,42 @@ export const ReceivablesView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Valor recebido (R$) *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                  Valor recebido (R$) *
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPayAmount(
+                        formatDecimalBR(getClientFinancials(payClient).remainingDebt * 0.5)
+                      )
+                    }
+                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    50%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPayAmount(formatDecimalBR(getClientFinancials(payClient).remainingDebt))
+                    }
+                    className="px-2 py-0.5 rounded bg-emerald-500/15 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer"
+                  >
+                    Quitar tudo
+                  </button>
+                </div>
+              </div>
               <input
-                type="number"
-                step="0.01"
-                min="0.01"
+                type="text"
+                inputMode="decimal"
                 required
                 value={payAmount}
-                onChange={e => setPayAmount(e.target.value)}
+                onChange={e => setPayAmount(e.target.value.replace(/[^\d.,]/g, ''))}
+                onBlur={() =>
+                  setPayAmount(payAmount ? formatDecimalBR(parseDecimalBR(payAmount)) : '')
+                }
                 placeholder="0,00"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono font-bold outline-hidden focus:border-app-primary"
               />
@@ -513,8 +662,8 @@ export const ReceivablesView: React.FC = () => {
               >
                 <option value="pix">Pix</option>
                 <option value="dinheiro">Dinheiro</option>
-                <option value="debito">Cartão de Débito</option>
-                <option value="credito">Cartão de Crédito</option>
+                <option value="cartao_debito">Cartão de Débito</option>
+                <option value="cartao_credito">Cartão de Crédito</option>
               </select>
             </div>
 
@@ -584,12 +733,16 @@ export const ReceivablesView: React.FC = () => {
                 Valor (R$) *
               </label>
               <input
-                type="number"
-                step="0.01"
-                min="0.01"
+                type="text"
+                inputMode="decimal"
                 required
                 value={chargeAmount}
-                onChange={e => setChargeAmount(e.target.value)}
+                onChange={e => setChargeAmount(e.target.value.replace(/[^\d.,]/g, ''))}
+                onBlur={() =>
+                  setChargeAmount(
+                    chargeAmount ? formatDecimalBR(parseDecimalBR(chargeAmount)) : ''
+                  )
+                }
                 placeholder="0,00"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#080B14] border border-slate-200 dark:border-slate-700 font-mono font-bold outline-hidden focus:border-app-primary"
               />
